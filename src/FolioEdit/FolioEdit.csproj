@@ -1,0 +1,63 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>FolioEdit</RootNamespace>
+    <AssemblyName>FolioEdit</AssemblyName>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>true</ApplicationVisualStyles>
+    <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+
+    <!-- Startup and footprint -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+    <TieredCompilation>true</TieredCompilation>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- Controls are created in code only; designer serialization does not apply. -->
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FolioEdit.Core\FolioEdit.Core.csproj" />
+  </ItemGroup>
+
+  <!-- WebView2 (preview / HTML viewer): loaded only when a preview or HTML tab is first shown. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+  </ItemGroup>
+
+  <!-- Optional OAuth client registered once by the developer and shared by all users (kept out of git). -->
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)\drive-client.json')">
+    <EmbeddedResource Include="drive-client.json" LogicalName="FolioEdit.drive-client.json" />
+  </ItemGroup>
+
+  <!-- The WebView2 package always references its WPF control; this WinForms app does not use it. -->
+  <Target Name="FolioRemoveWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Only the native x64 Scintilla/Lexilla binaries are used; the managed wrapper is not referenced. -->
+  <ItemGroup>
+    <PackageReference Include="Scintilla5.NET" Version="7.1.1" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="$(PkgScintilla5_NET)\runtimes\win-x64\native\Scintilla.dll" Link="Scintilla.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(PkgScintilla5_NET)\runtimes\win-x64\native\Lexilla.dll" Link="Lexilla.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+</Project>

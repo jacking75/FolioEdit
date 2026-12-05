@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FolioEdit.Core/FolioEdit.Core.csproj" />
+    <Project Path="src/FolioEdit/FolioEdit.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FolioEdit.Core.Tests/FolioEdit.Core.Tests.csproj" />
+  </Folder>
+</Solution>
