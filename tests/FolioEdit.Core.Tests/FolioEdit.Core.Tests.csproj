@@ -1,5 +1,9 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
+  <PropertyGroup>
+    <FolioTestProject>true</FolioTestProject>
+  </PropertyGroup>
+
   <Import Project="..\..\src\Directory.Build.props" />
 
   <PropertyGroup>

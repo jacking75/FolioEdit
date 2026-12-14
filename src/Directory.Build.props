@@ -1,4 +1,4 @@
-<Project>
+﻿<Project>
   <PropertyGroup>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -9,5 +9,12 @@
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+  </PropertyGroup>
+
+  <!-- Build output goes to <repo>\bin\<Configuration>\ (tests: <repo>\bin\Tests\<Configuration>\). -->
+  <PropertyGroup>
+    <FolioRepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\'))</FolioRepoRoot>
+    <OutputPath Condition="'$(FolioTestProject)' != 'true'">$(FolioRepoRoot)bin\$(Configuration)\</OutputPath>
+    <OutputPath Condition="'$(FolioTestProject)' == 'true'">$(FolioRepoRoot)bin\Tests\$(Configuration)\</OutputPath>
   </PropertyGroup>
 </Project>
