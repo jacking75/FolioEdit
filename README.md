@@ -34,7 +34,7 @@ Windows용 경량 문서 편집기입니다. 텍스트·Markdown·HTML 문서를
 | 탭 닫기 / 탭 전환 / 분할 창 전환 | `Ctrl+W` / `Ctrl+Tab` / `F6` |
 | 찾기 / 바꾸기 / 줄 이동 | `Ctrl+F` / `Ctrl+H` / `Ctrl+G` |
 | 다음 / 이전 찾기 | `F3` / `Shift+F3` |
-| 줄 복제 / 줄 삭제 / 줄 이동 | `Ctrl+D` / `Ctrl+Shift+K` / `Alt+↑↓` |
+| 줄 복제 / 줄 삭제 / 줄 위·아래로 옮기기 | `Ctrl+D` / `Ctrl+Shift+K` / `Alt+↑↓` |
 | Markdown 굵게 / 기울임 / 링크 / 코드 | `Ctrl+B` / `Ctrl+I` / `Ctrl+K` / `Ctrl+E` |
 | 확대 / 축소 / 원래 크기 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |
 
