@@ -93,6 +93,8 @@ internal sealed partial class MainForm : Form, IPaneOwner
         _explorer = new ExplorerPanel();
         _explorer.ItemClicked += OnExplorerItem;
         _explorer.ItemContext += OnExplorerContext;
+        _explorer.WidthDragged += px => SetExplorerWidth(px * 96 / DeviceDpi);
+        _explorer.WidthReset += () => SetExplorerWidth(AppSettings.DefaultExplorerWidth);
         _area = new SplitArea(this);
         _area.LayoutChangedByUser += _recovery.MarkViewChanged;
         _status = new AppStatusBar();
@@ -188,7 +190,8 @@ internal sealed partial class MainForm : Form, IPaneOwner
         _explorer.Visible = _settings.ExplorerVisible;
         if (_settings.ExplorerVisible)
         {
-            left = LogicalToDeviceUnits(224);
+            int maxLeft = Math.Max(LogicalToDeviceUnits(AppSettings.MinExplorerWidth), r.Width - LogicalToDeviceUnits(240));
+            left = Math.Min(LogicalToDeviceUnits(_settings.ExplorerWidth), maxLeft);
             _explorer.SetBounds(0, tb, left, Math.Max(0, r.Height - tb - sb));
         }
         _workTabs.SetBounds(left, tb, Math.Max(0, r.Width - left), wt);
@@ -199,6 +202,15 @@ internal sealed partial class MainForm : Form, IPaneOwner
             bar.SetBounds(left, r.Height - sb - fb, Math.Max(0, r.Width - left), fb);
         }
         _area.SetBounds(left, tb + wt, Math.Max(0, r.Width - left), Math.Max(0, r.Height - tb - wt - sb - fb));
+    }
+
+    private void SetExplorerWidth(int logical)
+    {
+        logical = Math.Clamp(logical, AppSettings.MinExplorerWidth, AppSettings.MaxExplorerWidth);
+        if (logical == _settings.ExplorerWidth) return;
+        _settings.ExplorerWidth = logical;
+        PerformLayout();
+        Update();
     }
 
     protected override void OnActivated(EventArgs e)

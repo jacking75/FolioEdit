@@ -40,6 +40,9 @@ public sealed class AppSettings
     public bool ShowLineEndings { get; set; }
     public EditorRendering Rendering { get; set; } = EditorRendering.Gdi;
     public bool ExplorerVisible { get; set; } = true;
+    /// <summary>Explorer panel width in logical (96 DPI) pixels.</summary>
+    public int ExplorerWidth { get; set; } = DefaultExplorerWidth;
+    public const int DefaultExplorerWidth = 224, MinExplorerWidth = 140, MaxExplorerWidth = 800;
     /// <summary>Font size (px) of the Markdown preview.</summary>
     public int PreviewFontSize { get; set; } = 15;
     /// <summary>Scroll the preview along with the source editor.</summary>
@@ -78,6 +81,7 @@ public sealed class AppSettings
         TabWidth = Math.Clamp(TabWidth, 1, 16);
         RecentFiles ??= [];
         PreviewFontSize = Math.Clamp(PreviewFontSize, 8, 40);
+        ExplorerWidth = Math.Clamp(ExplorerWidth, MinExplorerWidth, MaxExplorerWidth);
         DriveLastFolders ??= [];
         DriveRecent ??= [];
     }

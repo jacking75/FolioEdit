@@ -28,6 +28,15 @@ internal sealed class ExplorerPanel : OwnerDrawControl
 
     public event Action<Row>? ItemClicked;
     public event Action<Row, Point>? ItemContext;
+    /// <summary>The user is dragging the right edge: the requested width in device pixels.</summary>
+    public event Action<int>? WidthDragged;
+    /// <summary>The user double-clicked the right edge.</summary>
+    public event Action? WidthReset;
+
+    private bool _gripHot;
+    private bool _resizing;
+
+    private bool OnGrip(Point pt) => pt.X >= Width - S(5);
 
     public ExplorerPanel()
     {
@@ -144,7 +153,10 @@ internal sealed class ExplorerPanel : OwnerDrawControl
         DrawGlyph(g, Glyphs.History, F.GlyphSmall, new Rectangle(S(14), fy, S(16), FooterHeight), fc);
         DrawText(g, _footer, F.Small, new Rectangle(S(36), fy, Width - S(44), FooterHeight), fc);
 
-        Line(g, p.SideBorder, Width - 1, 0, Width - 1, Height);
+        if (_gripHot || _resizing)
+            Fill(g, new Rectangle(Width - S(3), 0, S(3), Height), p.DividerHover);
+        else
+            Line(g, p.SideBorder, Width - 1, 0, Width - 1, Height);
     }
 
     private int HitTest(Point pt)
@@ -155,10 +167,38 @@ internal sealed class ExplorerPanel : OwnerDrawControl
         return -1;
     }
 
+    private void SetGripHot(bool hot)
+    {
+        if (_gripHot == hot) return;
+        _gripHot = hot;
+        Cursor = hot ? Cursors.SizeWE : Cursors.Default;
+        Invalidate(new Rectangle(Width - S(4), 0, S(4), Height));
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left || !OnGrip(e.Location)) return;
+        _resizing = true;
+        Capture = true;
+    }
+
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+        if (e.Button == MouseButtons.Left && OnGrip(e.Location)) WidthReset?.Invoke();
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        int hot = HitTest(e.Location);
+        if (_resizing)
+        {
+            WidthDragged?.Invoke(e.X + 1);
+            return;
+        }
+        SetGripHot(OnGrip(e.Location));
+        int hot = _gripHot ? -1 : HitTest(e.Location);
         if (hot == _hot) return;
         _hot = hot;
         Invalidate();
@@ -168,6 +208,7 @@ internal sealed class ExplorerPanel : OwnerDrawControl
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
+        if (!_resizing) SetGripHot(false);
         if (_hot < 0) return;
         _hot = -1;
         Invalidate();
@@ -176,6 +217,15 @@ internal sealed class ExplorerPanel : OwnerDrawControl
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (_resizing)
+        {
+            _resizing = false;
+            Capture = false;
+            SetGripHot(OnGrip(e.Location));
+            Invalidate();
+            return;
+        }
+        if (OnGrip(e.Location)) return;
         int i = HitTest(e.Location);
         if (i < 0 || _rows[i].Kind != RowKind.Item) return;
         if (e.Button == MouseButtons.Left) ItemClicked?.Invoke(_rows[i]);
