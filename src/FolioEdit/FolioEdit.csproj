@@ -13,6 +13,7 @@
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\FolioEdit.ico</ApplicationIcon>
 
     <!-- Startup and footprint -->
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
@@ -28,6 +29,10 @@
   <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
     <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\FolioEdit.ico" LogicalName="FolioEdit.app.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\FolioEdit.Core\FolioEdit.Core.csproj" />

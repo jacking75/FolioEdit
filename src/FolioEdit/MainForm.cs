@@ -62,6 +62,8 @@ internal sealed partial class MainForm : Form, IPaneOwner
         }
 
         Text = "FolioEdit";
+        using (var iconStream = typeof(MainForm).Assembly.GetManifestResourceStream("FolioEdit.app.ico"))
+            if (iconStream is not null) Icon = new Icon(iconStream);
         AutoScaleMode = AutoScaleMode.None;
         StartPosition = FormStartPosition.WindowsDefaultLocation;
         Size = new Size(LogicalToDeviceUnits(1200), LogicalToDeviceUnits(780));
