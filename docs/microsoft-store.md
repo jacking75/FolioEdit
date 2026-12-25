@@ -18,6 +18,7 @@ powershell -ExecutionPolicy Bypass -File tools\Build-StorePackage.ps1
 
 | 항목 | 값 |
 | --- | --- |
+| Store ID | `9P9S8M5LJTDL` ([Partner Center](https://partner.microsoft.com/ko-kr/dashboard/products/9P9S8M5LJTDL/overview), [Store 페이지](https://apps.microsoft.com/detail/9P9S8M5LJTDL)) |
 | 패키지 ID | `jacking75.FolioEdit` |
 | 게시자 | `CN=E66A7C98-9426-41DB-9B55-AC993F05E1A3` (`jacking75`) |
 | 가격 | 무료, 모든 시장 |
@@ -25,6 +26,9 @@ powershell -ExecutionPolicy Bypass -File tools\Build-StorePackage.ps1
 | 개인정보처리방침 | `https://github.com/jacking75/FolioEdit/blob/main/PRIVACY.md` |
 | 웹 사이트 | `https://github.com/jacking75/FolioEdit` |
 | 지원 연락처 | `https://github.com/jacking75/FolioEdit/issues` |
+| 저작권 | `© 2026 jacking75` |
+| 연령 등급 | IARC 설문 전 항목 "아니요" → 3세 이상 |
+| OneDrive 자동 백업 | 끔(초안은 PC에만 저장한다는 개인정보처리방침과 맞춤) |
 | 스크린샷 | [packaging/msix/screenshots](../packaging/msix/screenshots) |
 
 ### 설명
