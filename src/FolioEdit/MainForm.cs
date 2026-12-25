@@ -5,7 +5,6 @@ using FolioEdit.Core.Settings;
 using FolioEdit.Core.Text;
 using FolioEdit.Documents;
 using FolioEdit.Editor;
-using FolioEdit.Native;
 using FolioEdit.UI;
 using FolioEdit.Views;
 using FolioEdit.Workspaces;
@@ -16,7 +15,6 @@ namespace FolioEdit;
 internal sealed partial class MainForm : Form, IPaneOwner
 {
     private readonly DataPaths _paths;
-    private readonly string _instanceKey;
     private readonly string[] _startupArgs;
     private readonly AppSettings _settings;
     private readonly RecoveryStore? _store;
@@ -33,34 +31,34 @@ internal sealed partial class MainForm : Form, IPaneOwner
     private readonly SplitArea _area;
     private readonly AppStatusBar _status;
     private AppToolBar.Item _saveItem = null!;
-    private SingleInstance? _ipc;
     private bool _exitConfirmed;
     private long _lastLine = -1, _lastCol = -1;
     private readonly List<string> _startupNotices = [];
     private readonly CaretBlink _caret;
     private readonly FileWatchHub _watch;
 
-    public MainForm(DataPaths paths, string instanceKey, string[] args)
+    public MainForm(DataPaths paths, string[] args)
     {
         _paths = paths;
-        _instanceKey = instanceKey;
         _startupArgs = args;
-        _settings = SettingsStore.Load(paths.SettingsFile);
-        Theme.Current = Palette.For(_settings.Theme);
-
         try
         {
-            _store = OpenStoreWithRetry(paths.Recovery);
-        }
-        catch (RecoveryLockedException)
-        {
-            _storeProblem = "다른 FolioEdit 창이 복구 저장소를 사용 중입니다.";
+            _store = RecoveryStore.OpenAvailable(paths, out _paths);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _storeProblem = "복구 저장소를 열 수 없습니다: " + ex.Message;
         }
 
+        bool firstUse = _paths.InstanceNumber > 1 && !File.Exists(_paths.SettingsFile);
+        _settings = SettingsStore.Load(firstUse ? paths.SettingsFile : _paths.SettingsFile);
+        if (firstUse)
+        {
+            _settings.RecentFiles = [];
+            _settings.DriveRecent = [];
+            _settings.DriveLastFolders = [];
+        }
+        Theme.Current = Palette.For(_settings.Theme);
         Text = "FolioEdit";
         using (var iconStream = typeof(MainForm).Assembly.GetManifestResourceStream("FolioEdit.app.ico"))
             if (iconStream is not null) Icon = new Icon(iconStream);
@@ -79,7 +77,7 @@ internal sealed partial class MainForm : Form, IPaneOwner
         _docs.WatchStateChanged += _watch.Update;
         _docs.DocumentReloaded += RefreshLanguageViews;
         _docs.ContentChanged += OnDocumentContentChanged;
-        FolioEdit.Preview.PreviewServices.UserDataFolder = paths.WebView2;
+        FolioEdit.Preview.PreviewServices.UserDataFolder = _paths.WebView2;
         if (Diagnostics.Enabled) ScintillaView.LatencySamples = [];
 
         _caret = new CaretBlink(() => _area!.Hosts);
@@ -315,7 +313,6 @@ internal sealed partial class MainForm : Form, IPaneOwner
             if (!arg.StartsWith('-')) OpenPath(arg);
         if (_startupNotices.Count > 0) _status.ShowNotice(string.Join("  ", _startupNotices));
         _area.HostFor(FocusedPane)?.FocusContent();
-        _ipc = new SingleInstance(_instanceKey, a => BeginInvoke(() => ActivateAndOpen(a)));
         if (Environment.GetEnvironmentVariable("FOLIOEDIT_TRACE") is { Length: > 0 } trace)
         {
             void OnIdle(object? s, EventArgs a)
@@ -328,13 +325,13 @@ internal sealed partial class MainForm : Form, IPaneOwner
         }
     }
 
-    private void ActivateAndOpen(string[] args)
+    private void NewWindow()
     {
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-        Activate();
-        Win32.SetForegroundWindow(Handle);
-        foreach (string a in args)
-            if (a.Length > 0) OpenPath(a);
+        try { System.Diagnostics.Process.Start(Application.ExecutablePath)?.Dispose(); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            _status.ShowNotice("새 창을 열 수 없습니다: " + ex.Message);
+        }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -368,7 +365,7 @@ internal sealed partial class MainForm : Form, IPaneOwner
                 if (r == retry) continue;
                 if (r == elsewhere)
                 {
-                    if (!SaveAllDirty(forceSaveAs: true)) { e.Cancel = true; return; }
+                    if (!SaveBeforeExit(forceSaveAs: true)) { e.Cancel = true; return; }
                     break;
                 }
                 if (r == quit) break;
@@ -377,20 +374,7 @@ internal sealed partial class MainForm : Form, IPaneOwner
             }
         }
         _exitConfirmed = true;
-        // Stop accepting forwarded launches: a new instance must not hand its files to a closing window.
-        _ipc?.Dispose();
-        _ipc = null;
         try { SettingsStore.Save(_paths.SettingsFile, _settings); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-    }
-
-    /// <summary>A previous instance that is still shutting down may hold the lock for a moment.</summary>
-    private static RecoveryStore OpenStoreWithRetry(string dir)
-    {
-        for (int attempt = 0; ; attempt++)
-        {
-            try { return RecoveryStore.Open(dir); }
-            catch (RecoveryLockedException) when (attempt < 30) { Thread.Sleep(100); }
-        }
     }
 
     private bool ConfirmExitWithoutRecovery()
@@ -410,7 +394,7 @@ internal sealed partial class MainForm : Form, IPaneOwner
             Buttons = { saveAll, quit, cancel },
         };
         var r = TaskDialog.ShowDialog(this, page);
-        if (r == saveAll) return SaveAllDirty(forceSaveAs: false);
+        if (r == saveAll) return SaveBeforeExit(forceSaveAs: false);
         return r == quit;
     }
 
@@ -422,7 +406,6 @@ internal sealed partial class MainForm : Form, IPaneOwner
             Diagnostics.Write($"keystroke_to_paint_ms count={samples.Count} median={samples[samples.Count / 2]:F2} p95={samples[(int)(samples.Count * 0.95)]:F2} max={samples[^1]:F2}");
         }
         _watch.Dispose();
-        _ipc?.Dispose();
         _recovery.Dispose();
         _caret.Dispose();
         _store?.Dispose();
@@ -476,8 +459,9 @@ internal sealed partial class MainForm : Form, IPaneOwner
         var tab = ActiveTab;
         var doc = tab?.Doc;
         string title = doc is null ? $"FolioEdit - {Ws.Name}" : $"{doc.DisplayName}{(doc.IsDirty ? " ●" : "")} - {Ws.Name} - FolioEdit";
+        if (_paths.InstanceNumber > 1) title += $" [{_paths.InstanceNumber}]";
         if (Text != title) Text = title;
-        _toolbar.SetEnabled(_saveItem, tab is { Mode: TabMode.Edit });
+        _toolbar.SetEnabled(_saveItem, tab?.CanSave == true);
 
         if (tab is null || doc is null)
         {
@@ -604,10 +588,11 @@ internal sealed partial class MainForm : Form, IPaneOwner
         switch (keyData)
         {
             case Keys.Control | Keys.N: NewDocument(); return true;
+            case Keys.Control | Keys.Shift | Keys.N: NewWindow(); return true;
             case Keys.Control | Keys.O: ShowOpenDialog(); return true;
             case Keys.Control | Keys.S: SaveActive(); return true;
             case Keys.Control | Keys.Shift | Keys.S: SaveActiveAs(); return true;
-            case Keys.Control | Keys.Alt | Keys.S: SaveAllDirty(forceSaveAs: false); return true;
+            case Keys.Control | Keys.Alt | Keys.S: _ = SaveAllDirtyAsync(); return true;
             case Keys.Control | Keys.W: if (ActiveTab is { } t) CloseTab(FocusedPane, t); return true;
             case Keys.Control | Keys.Tab: CycleTab(+1); return true;
             case Keys.Control | Keys.Shift | Keys.Tab: CycleTab(-1); return true;

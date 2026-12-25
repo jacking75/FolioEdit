@@ -1,6 +1,7 @@
 using System.Text;
 using FolioEdit.Core.IO;
 using FolioEdit.Core.Languages;
+using FolioEdit.Core.Session;
 using FolioEdit.Core.Text;
 
 namespace FolioEdit.Core.Tests;
@@ -47,6 +48,17 @@ public class SearchTests
 public class LanguageTests
 {
     [Theory]
+    [InlineData(null, "notes.mdown", TabMode.Preview)]
+    [InlineData(null, "notes.MKD", TabMode.Preview)]
+    [InlineData(null, "page.HTM", TabMode.Html)]
+    [InlineData("markdown", null, TabMode.Preview)]
+    [InlineData("html", "notes.md", TabMode.Html)]
+    [InlineData(LanguageCatalog.PlainText, "page.html", null)]
+    [InlineData(null, "notes.txt", null)]
+    public void Preview_follows_effective_language(string? language, string? path, TabMode? expected)
+        => Assert.Equal(expected, LanguageCatalog.PreviewMode(language, path));
+
+    [Theory]
     [InlineData(@"C:\a\b.JSON", "json")]
     [InlineData(@"C:\a\Program.cs", "csharp")]
     [InlineData(@"C:\a\app.csproj", "xml")]
@@ -56,14 +68,15 @@ public class LanguageTests
     [InlineData(@"C:\a\main.py", "python")]
     [InlineData(@"C:\a\style.css", "css")]
     [InlineData(@"C:\a\a.tsx", "javascript")]
+    [InlineData(@"C:\a\page.html", "html")]
+    [InlineData("index.HTM", "html")]
     public void Extension_maps_to_language(string path, string id) => Assert.Equal(id, LanguageCatalog.ForPath(path)?.Id);
 
     [Theory]
     [InlineData(@"C:\a\notes.txt")]
-    [InlineData(@"C:\a\page.html")]
     [InlineData(@"C:\a\Makefile")]
     [InlineData(null)]
-    public void Unknown_or_viewer_only_types_have_no_lexer(string? path) => Assert.Null(LanguageCatalog.ForPath(path));
+    public void Unknown_types_have_no_lexer(string? path) => Assert.Null(LanguageCatalog.ForPath(path));
 
     [Fact]
     public void Override_wins_and_plain_text_disables()

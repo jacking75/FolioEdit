@@ -19,6 +19,10 @@ internal sealed class DocTabStrip : OwnerDrawControl
     public event Action<Point>? AddClicked;
     public event Action? CloseClicked;
     public event Action? Activated;
+    public event Action? TogglePreview;
+
+    private Rectangle ModeButton => _pane?.Active?.Doc.PreviewMode is null ? Rectangle.Empty
+        : new Rectangle(Width - S(85), TabsHeight + S(2), S(78), SubHeight - S(4));
 
     public int TabsHeight => S(34);
     public int SubHeight => S(25);
@@ -139,7 +143,7 @@ internal sealed class DocTabStrip : OwnerDrawControl
         {
             TabMode.Preview => "Markdown 미리보기",
             TabMode.Html => "HTML 뷰어",
-            _ => active.Doc.IsMarkdown ? "Markdown 원문" : "텍스트 편집",
+            _ => active.Doc.IsHtml ? "HTML 원문" : active.Doc.IsMarkdown ? "Markdown 원문" : "텍스트 편집",
         };
         string tail = active.Mode == TabMode.Edit
             ? active.Doc.Format.EncodingLabel + (active.Doc.EncodingAmbiguous ? " (추정)" : "")
@@ -147,14 +151,25 @@ internal sealed class DocTabStrip : OwnerDrawControl
         int sx = S(13);
         DrawGlyph(g, active.Mode == TabMode.Edit ? Glyphs.Edit : Glyphs.Preview, F.GlyphSmall, new Rectangle(sx, sub.Y, S(13), sub.Height), sc);
         sx += S(20);
+        var button = ModeButton;
+        int textRight = button.IsEmpty ? Width : button.Left;
         int tw = MeasureText(tail, F.Mono);
-        DrawText(g, mode, F.Small, new Rectangle(sx, sub.Y, Math.Max(0, Width - sx - tw - S(24)), sub.Height), sc);
-        DrawText(g, tail, F.Mono, new Rectangle(Width - tw - S(13), sub.Y, tw + S(2), sub.Height), sc);
+        if (textRight > sx + tw + S(124))
+        {
+            DrawText(g, tail, F.Mono, new Rectangle(textRight - tw - S(13), sub.Y, tw + S(2), sub.Height), sc);
+            textRight -= tw + S(13);
+        }
+        DrawText(g, mode, F.Small, new Rectangle(sx, sub.Y, Math.Max(0, textRight - sx - S(8)), sub.Height), sc);
+        if (!button.IsEmpty)
+        {
+            FillRounded(g, button, S(4), _hot == -4 ? p.Hover : p.PaneTabSelBack);
+            DrawText(g, raw ? "미리보기" : "원문 편집", F.Small, button, p.PaneTabSelText, TextFormatFlags.HorizontalCenter);
+        }
     }
 
     private int HitTest(Point pt)
     {
-        if (pt.Y >= TabsHeight) return -3;
+        if (pt.Y >= TabsHeight) return ModeButton.Contains(pt) ? -4 : -3;
         if (_add.Contains(pt)) return -1;
         if (_close.Contains(pt)) return -2;
         if (pt.X >= _add.X - S(4)) return -3;
@@ -168,7 +183,7 @@ internal sealed class DocTabStrip : OwnerDrawControl
         int hot = HitTest(e.Location);
         if (hot == _hot) return;
         _hot = hot;
-        Invalidate(new Rectangle(0, 0, Width, TabsHeight));
+        Invalidate();
         SetTip(hot switch
         {
             -1 => "이 분할에 문서 추가",
@@ -198,6 +213,9 @@ internal sealed class DocTabStrip : OwnerDrawControl
         int i = HitTest(e.Location);
         switch (e.Button)
         {
+            case MouseButtons.Left when i == -4:
+                TogglePreview?.Invoke();
+                break;
             case MouseButtons.Left when i == -1:
                 AddClicked?.Invoke(PointToScreen(new Point(_add.Left, _add.Bottom + S(2))));
                 break;

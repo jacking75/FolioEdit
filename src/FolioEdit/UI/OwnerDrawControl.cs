@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using FolioEdit.Core.Languages;
 
 namespace FolioEdit.UI;
 
@@ -81,10 +82,10 @@ internal abstract class OwnerDrawControl : Control
     {
         var p = P;
         string label; Color back, fore;
-        string ext = path is null ? "" : Path.GetExtension(path);
-        if (ext.Equals(".md", StringComparison.OrdinalIgnoreCase) || ext.Equals(".markdown", StringComparison.OrdinalIgnoreCase))
+        string? language = LanguageCatalog.ForPath(path)?.Id;
+        if (language == "markdown")
         { label = "M↓"; back = p.KindMdBack; fore = p.KindMdText; }
-        else if (ext.Equals(".html", StringComparison.OrdinalIgnoreCase) || ext.Equals(".htm", StringComparison.OrdinalIgnoreCase))
+        else if (language == "html")
         { label = "<>"; back = p.KindHtmlBack; fore = p.KindHtmlText; }
         else
         { label = "Tt"; back = p.KindTxtBack; fore = p.KindTxtText; }

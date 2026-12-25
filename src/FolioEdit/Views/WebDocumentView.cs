@@ -18,7 +18,7 @@ internal interface IWebViewHost
     void OnWebViewActivated(WebDocumentView view);
     void OnWebViewStateChanged(WebDocumentView view);
     void OpenLinkedFile(string path);
-    void OpenExternalLink(string uri);
+    void OpenExternalLink(string uri, bool markdownPreview);
     void ShowViewNotice(string text);
 }
 
@@ -63,6 +63,8 @@ internal sealed class WebDocumentView : IDocumentView
 
     public void ShowTab(TabEntry tab)
     {
+        if (Current == tab && _pageDoc == tab.Doc && _pageMode == tab.Mode) return;
+        _host.Documents.EnsureLoaded(tab.Doc);
         if (Current is { } old && old != tab) SaveScroll(old);
         Current = tab;
         _grace.Stop();
@@ -73,6 +75,9 @@ internal sealed class WebDocumentView : IDocumentView
     public void HideTab()
     {
         if (Current is { } t) SaveScroll(t);
+        ++_showSerial;
+        if (_gate.NeedsRender) _gate.Invalidate();
+        _loading = false;
         Current = null;
         _gate.Visible = false;
         _debounce.Stop();
@@ -97,8 +102,10 @@ internal sealed class WebDocumentView : IDocumentView
     private async Task ShowAsync(TabEntry tab)
     {
         int serial = ++_showSerial;
-        if (tab.Mode == TabMode.Preview && tab.Doc.Profile == Core.IO.LoadProfile.Large)
+        if (tab.Doc.Profile == LoadProfile.Large)
         {
+            _pageDoc = null;
+            _loading = false;
             ShowMessage("대용량 문서는 미리보기를 제공하지 않습니다. 원문 탭에서 보세요.");
             return;
         }
@@ -119,6 +126,7 @@ internal sealed class WebDocumentView : IDocumentView
         }
         catch (Exception ex)
         {
+            if (serial != _showSerial) return;
             ReleaseSurface();
             ShowMessage("미리보기를 표시하려면 Microsoft Edge WebView2 런타임이 필요합니다.\n" + ex.Message);
             return;
@@ -126,7 +134,7 @@ internal sealed class WebDocumentView : IDocumentView
         if (serial != _showSerial || Current != tab || _surface is null) return;
         _message.Visible = false;
         if (_pageDoc != tab.Doc || _pageMode != tab.Mode) await LoadPageAsync(tab, serial);
-        else if (tab.Mode == TabMode.Preview && _gate.NeedsRender) await RenderAsync();
+        else if (_gate.NeedsRender) await RenderAsync();
     }
 
     private async Task LoadPageAsync(TabEntry tab, int serial)
@@ -140,51 +148,65 @@ internal sealed class WebDocumentView : IDocumentView
             string? folder = tab.Doc.Path is { } p ? Path.GetDirectoryName(p) : null;
             s.MapFolder(folder);
             s.Zoom = tab.View.Zoom > 0 ? tab.View.Zoom / 100.0 : 1.0;
-            if (tab.Mode == TabMode.Html && tab.Doc.Path is null)
-            {
-                // Drive HTML: no local folder to map; show the text itself (scripts and remote requests stay blocked).
-                await s.LoadStringAsync(ReadText(tab.Doc));
-                if (serial != _showSerial) return;
-            }
-            else if (tab.Mode == TabMode.Html)
-            {
-                string name = Path.GetFileName(tab.Doc.Path!);
-                await s.NavigateAsync(DocumentLinks.DocumentOrigin + Uri.EscapeDataString(name));
-                if (serial != _showSerial) return;
-                ReportMissingHtmlAssets(tab.Doc.Path!, folder!);
-                if (tab.View.FirstLine > 0) await s.SetScrollYAsync(tab.View.FirstLine);
-            }
-            else
+            if (tab.Mode == TabMode.Preview)
             {
                 await s.LoadStringAsync(PreviewPage.Shell("", _host.Settings.PreviewFontSize, _host.Settings.Theme == EditorTheme.Dark));
                 if (serial != _showSerial) return;
-                _restoreScroll = true;
             }
+            _restoreScroll = true;
             _pageDoc = tab.Doc;
             _pageMode = tab.Mode;
         }
         finally
         {
-            _loading = false;
+            if (serial == _showSerial) _loading = false;
         }
-        if (tab.Mode == TabMode.Preview)
-        {
-            if (!_gate.NeedsRender) _gate.Invalidate();
-            await RenderAsync();
-        }
+        await RenderAsync();
     }
 
-    private void ReportMissingHtmlAssets(string path, string folder)
+    private async Task RenderHtmlAsync(TabEntry tab, WebSurface s, long version)
     {
+        int serial = _showSerial;
+        _loading = true;
         try
         {
-            var info = new FileInfo(path);
-            if (info.Length > 8 * 1024 * 1024) return;
-            var missing = DocumentLinks.FindMissingAssets(File.ReadAllText(path), folder);
-            if (missing.Count > 0)
-                _host.ShowViewNotice("찾을 수 없는 파일: " + string.Join(", ", missing.Take(8)) + (missing.Count > 8 ? $" 외 {missing.Count - 8}개" : ""));
+            double scroll = _restoreScroll ? tab.View.FirstLine : await s.GetScrollYAsync();
+            if (serial != _showSerial) return;
+            string html = ReadText(tab.Doc);
+            bool loaded = await s.LoadHtmlAsync(tab.Doc.DisplayName, html);
+            if (serial != _showSerial) return;
+            if (!_gate.Complete(version)) return;
+            if (!loaded)
+            {
+                ShowMessage("HTML을 표시할 수 없습니다.");
+                return;
+            }
+            _message.Visible = false;
+            if (_restoreScroll && html.Length <= 8 * 1024 * 1024 && tab.Doc.Path is { } path && Path.GetDirectoryName(path) is { } folder)
+            {
+                var missing = DocumentLinks.FindMissingAssets(html, folder);
+                if (missing.Count > 0)
+                    _host.ShowViewNotice("찾을 수 없는 파일: " + string.Join(", ", missing.Take(8)) + (missing.Count > 8 ? $" 외 {missing.Count - 8}개" : ""));
+            }
+            _restoreScroll = false;
+            if (scroll > 0) await s.SetScrollYAsync(scroll);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            if (serial == _showSerial)
+            {
+                _gate.Complete(version);
+                ShowMessage("HTML을 표시할 수 없습니다.\n" + ex.Message);
+            }
+        }
+        finally
+        {
+            if (serial == _showSerial)
+            {
+                _loading = false;
+                if (_gate.NeedsRender) _debounce.Start();
+            }
+        }
     }
 
     private void ShowMessage(string text)
@@ -196,22 +218,29 @@ internal sealed class WebDocumentView : IDocumentView
         _message.BringToFront();
     }
 
-    // ------------------------------------------------------------------ markdown rendering
+    // ------------------------------------------------------------------ live preview
 
     /// <summary>The document text changed (or an IME composition ended): render again after the debounce.</summary>
-    public void OnContentChanged()
+    public void OnContentChanged(DocumentBuffer doc)
     {
+        if (_pageDoc != doc && Current?.Doc != doc) return;
         _gate.Invalidate();
-        if (!_gate.Visible || Current?.Mode != TabMode.Preview) return;
+        if (!_gate.Visible || Current?.Doc != doc) return;
         _debounce.Stop();
         _debounce.Start();
     }
 
     private async Task RenderAsync()
     {
-        if (Current is not { Mode: TabMode.Preview } tab || _surface is not { Ready: true } s || _loading || _pageDoc != tab.Doc) return;
+        if (Current is not { } tab || _surface is not { Ready: true } s || _loading || _pageDoc != tab.Doc) return;
+        if (tab.Doc.Profile == LoadProfile.Large) return;
         _gate.Composing = IsComposing(tab.Doc);
         if (!_gate.TryStart(out long version)) return;
+        if (tab.Mode == TabMode.Html)
+        {
+            await RenderHtmlAsync(tab, s, version);
+            return;
+        }
         string text;
         try { text = ReadText(tab.Doc); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -227,12 +256,13 @@ internal sealed class WebDocumentView : IDocumentView
             result = new MarkdownRenderResult("<p>미리보기를 만들 수 없습니다: " + System.Net.WebUtility.HtmlEncode(ex.Message) + "</p>", [], []);
         }
         // Stale (newer text arrived, tab switched or control released): drop it; the newer request renders.
-        if (!_gate.Complete(version) || Current != tab || _surface != s || _pageDoc != tab.Doc)
+        if (Current != tab || _surface != s || _pageDoc != tab.Doc || !_gate.Complete(version))
         {
             if (_gate.Visible && _gate.NeedsRender) { _debounce.Stop(); _debounce.Start(); }
             return;
         }
         await s.RunAsync(PreviewPage.ReplaceBodyScript(PreviewPage.MissingBanner(result.MissingAssets) + result.BodyHtml));
+        if (Current != tab || _surface != s || _gate.RequestedVersion != version) return;
         if (_restoreScroll)
         {
             _restoreScroll = false;
@@ -267,7 +297,7 @@ internal sealed class WebDocumentView : IDocumentView
         _ = s.RunAsync(PreviewPage.ScrollToLineScript((int)Math.Min(line, int.MaxValue)));
     }
 
-    /// <summary>The file changed on disk (HTML viewer) or the settings changed: load the page again, keeping the scroll position.</summary>
+    /// <summary>Reload after a path or settings change, keeping the scroll position.</summary>
     public async void Refresh()
     {
         if (Current is not { } tab)
@@ -304,6 +334,7 @@ internal sealed class WebDocumentView : IDocumentView
 
     private void OnRedirected(NavigationAction action, string uri)
     {
+        if (Current is not { } tab || _pageDoc != tab.Doc || _pageMode != tab.Mode || _loading) return;
         switch (action)
         {
             case NavigationAction.ScrollToAnchor:
@@ -317,7 +348,7 @@ internal sealed class WebDocumentView : IDocumentView
                 }
                 break;
             case NavigationAction.External:
-                _host.OpenExternalLink(uri);
+                _host.OpenExternalLink(uri, markdownPreview: tab.Mode == TabMode.Preview);
                 break;
             default:
                 _host.ShowViewNotice("허용되지 않는 링크입니다.");
@@ -337,6 +368,9 @@ internal sealed class WebDocumentView : IDocumentView
 
     public void Dispose()
     {
+        ++_showSerial;
+        _gate.Visible = false;
+        Current = null;
         _debounce.Dispose();
         _grace.Dispose();
         ReleaseSurface();

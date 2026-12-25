@@ -30,7 +30,7 @@ internal sealed class FileWatchHub : IDisposable
     /// <summary>Starts or stops watching <paramref name="doc"/> according to its current state.</summary>
     public void Update(DocumentBuffer doc)
     {
-        bool watch = !doc.IsClosed && doc.Storage == "local" && (doc.IsLoaded || doc.IsHtml);
+        bool watch = !doc.IsClosed && doc.Storage == "local" && doc.IsLoaded;
         _watcher.Watch(doc, watch ? doc.Path : null);
     }
 

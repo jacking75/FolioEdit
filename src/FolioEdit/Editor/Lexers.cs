@@ -14,7 +14,7 @@ internal static unsafe class Lexers
     {
         if (s_create == null)
         {
-            nint module = NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, "Lexilla.dll"));
+            nint module = NativeLibrary.Load("Lexilla.dll", typeof(Lexers).Assembly, DllImportSearchPath.AssemblyDirectory);
             s_create = (delegate* unmanaged<byte*, nint>)NativeLibrary.GetExport(module, "CreateLexer");
         }
         Span<byte> buffer = stackalloc byte[64];

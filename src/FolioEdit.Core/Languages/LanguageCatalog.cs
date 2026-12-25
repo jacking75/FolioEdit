@@ -1,5 +1,7 @@
 namespace FolioEdit.Core.Languages;
 
+using FolioEdit.Core.Session;
+
 /// <summary>Theme-level token classes; each language maps its lexer styles onto these.</summary>
 public enum TokenKind : byte
 {
@@ -77,6 +79,8 @@ public static class LanguageCatalog
             Keywords = ["true false null"], Properties = [("lexer.json.allow.comments", "1"), ("lexer.json.escape.sequence", "1")] },
         new() { Id = "xml", DisplayName = "XML", Lexer = "xml", Extensions = [".xml", ".xsd", ".xsl", ".xslt", ".svg", ".xaml", ".csproj", ".vbproj", ".props", ".targets", ".config", ".resx", ".nuspec", ".plist", ".slnx"],
             Styles = XmlStyles },
+        new() { Id = "html", DisplayName = "HTML", Lexer = "hypertext", Extensions = [".html", ".htm"],
+            Styles = XmlStyles },
         new() { Id = "yaml", DisplayName = "YAML", Lexer = "yaml", Extensions = [".yaml", ".yml"],
             Styles = [(1, TokenKind.Comment), (2, TokenKind.Property), (3, TokenKind.Keyword), (4, TokenKind.Number), (5, TokenKind.Type), (6, TokenKind.Preprocessor), (7, TokenKind.String), (8, TokenKind.Invalid), (9, TokenKind.Operator)],
             Keywords = ["true false yes no null on off"] },
@@ -150,4 +154,11 @@ public static class LanguageCatalog
         if (overrideId == PlainText) return null;
         return ById(overrideId) ?? ForPath(path);
     }
+
+    public static TabMode? PreviewMode(string? overrideId, string? path) => Resolve(overrideId, path)?.Id switch
+    {
+        "markdown" => TabMode.Preview,
+        "html" => TabMode.Html,
+        _ => null,
+    };
 }

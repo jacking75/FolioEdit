@@ -141,7 +141,7 @@ internal sealed partial class MainForm
         {
             foreach (var p in ws.Panes())
                 foreach (var t in p.Tabs)
-                    if (t.Mode == TabMode.Edit && !t.Doc.IsHtml && !list.Contains(t.Doc)) list.Add(t.Doc);
+                    if (t.Mode == TabMode.Edit && !list.Contains(t.Doc)) list.Add(t.Doc);
         }
         Add(Ws);
         foreach (var ws in _workspaces) if (ws != Ws) Add(ws);
@@ -362,13 +362,10 @@ internal sealed partial class MainForm
 
     // ------------------------------------------------------------------ Markdown
 
-    private static bool IsMarkdown(DocumentBuffer doc)
-        => doc.LanguageOverride is null ? doc.IsMarkdown : doc.LanguageOverride == "markdown";
-
     private TextDocumentView? MarkdownTarget()
     {
         if (FocusedTextView is not { } tv || tv.Editor.AttachedDocument is not { } doc) return null;
-        return IsMarkdown(doc) && !doc.IsReadOnly ? tv : null;
+        return doc.IsMarkdown && !doc.IsReadOnly ? tv : null;
     }
 
     private bool MarkdownFormat(Func<string, SelectionEdit> transform)
@@ -460,7 +457,7 @@ internal sealed partial class MainForm
     {
         if (doc.EncodingAmbiguous)
             menu.Items.Add(new ToolStripMenuItem("인코딩을 추정했습니다. 글자가 깨져 보이면 다시 열어 보세요.") { Enabled = false });
-        var reopen = new ToolStripMenuItem("다른 인코딩으로 다시 열기") { Enabled = doc.Path is not null && !doc.IsHtml };
+        var reopen = new ToolStripMenuItem("다른 인코딩으로 다시 열기") { Enabled = doc.Path is not null };
         foreach (var (label, kind) in ReopenEncodings)
         {
             var k = kind;
@@ -469,7 +466,7 @@ internal sealed partial class MainForm
             reopen.DropDownItems.Add(item);
         }
         menu.Items.Add(reopen);
-        var convert = new ToolStripMenuItem("저장할 인코딩 변경") { Enabled = !doc.IsReadOnly && !doc.IsHtml };
+        var convert = new ToolStripMenuItem("저장할 인코딩 변경") { Enabled = !doc.IsReadOnly };
         foreach (var (label, kind, bom) in SaveEncodings)
         {
             var (k, b) = (kind, bom);
@@ -486,7 +483,7 @@ internal sealed partial class MainForm
         foreach (var (label, e) in new[] { ("CRLF (Windows)", LineEnding.CrLf), ("LF (Unix · macOS)", LineEnding.Lf), ("CR (구형 Mac)", LineEnding.Cr) })
         {
             var target = e;
-            var item = Item(label, () => ConvertLineEndings(doc, target), enabled: !doc.IsReadOnly && !doc.IsHtml);
+            var item = Item(label, () => ConvertLineEndings(doc, target), enabled: !doc.IsReadOnly);
             item.Checked = doc.Format.LineEnding == e;
             menu.Items.Add(item);
         }
@@ -499,7 +496,7 @@ internal sealed partial class MainForm
             menu.Items.Add(new ToolStripMenuItem("대용량·긴 줄 문서는 구문 강조를 쓰지 않습니다.") { Enabled = false });
             return;
         }
-        string auto = LanguageCatalog.ForPath(doc.Path)?.DisplayName ?? "일반 텍스트";
+        string auto = LanguageCatalog.ForPath(doc.TypeName)?.DisplayName ?? "일반 텍스트";
         var autoItem = Item($"자동 (확장자: {auto})", () => SetLanguage(doc, null));
         autoItem.Checked = doc.LanguageOverride is null;
         menu.Items.Add(autoItem);
@@ -519,10 +516,12 @@ internal sealed partial class MainForm
     private void SetLanguage(DocumentBuffer doc, string? id)
     {
         if (doc.LanguageOverride == id) return;
+        var previousMode = doc.PreviewMode;
         doc.LanguageOverride = id;
         RefreshLanguageViews(doc);
+        if (doc.PreviewMode != previousMode) RefreshPreviewPaths(doc);
         _recovery.MarkSessionChanged();
-        RefreshChrome();
+        RefreshAll();
     }
 
     private void RefreshLanguageViews(DocumentBuffer doc)
@@ -653,11 +652,6 @@ internal sealed partial class MainForm
             {
                 if (doc.Path is not { } path || doc.Storage != "local") continue;
                 if (paths is not null && !Contains(paths, path)) continue;
-                if (doc.IsHtml)
-                {
-                    RefreshHtmlViews(doc);
-                    continue;
-                }
                 if (!doc.IsLoaded || doc.Loading || doc.Saved is not { } saved) continue;
                 var status = await ExternalChangePolicy.CheckSettledAsync(path, saved);
                 if (IsDisposed) return;
@@ -721,14 +715,20 @@ internal sealed partial class MainForm
     private void AskExternalChange(DocumentBuffer doc, string path)
     {
         long draft = _docs.Length(doc);
-        var fi = new FileInfo(path);
+        FileStamp current;
+        try
+        {
+            if (SourceChange.ReadStamp(path) is not { } stamp) return;
+            current = stamp;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
         var disk = new TaskDialogButton("디스크 버전 불러오기");
         var keep = new TaskDialogButton("내 초안 유지");
         var page = new TaskDialogPage
         {
             Caption = "FolioEdit",
             Heading = $"'{doc.DisplayName}' 파일이 다른 프로그램에서 바뀌었습니다.",
-            Text = $"디스크 버전: {FormatSize(fi.Length)} · {fi.LastWriteTime:yyyy-MM-dd HH:mm:ss} 수정\n" +
+            Text = $"디스크 버전: {FormatSize(current.Length)} · {new DateTime(current.LastWriteUtcTicks, DateTimeKind.Utc).ToLocalTime():yyyy-MM-dd HH:mm:ss} 수정\n" +
                    $"내 초안: {FormatSize(draft)} · 저장하지 않은 변경 있음\n\n" +
                    "디스크 버전을 불러오면 저장하지 않은 변경은 사라집니다. 내 초안을 유지하면 다음 저장 때 디스크 버전을 덮어씁니다.",
             Icon = TaskDialogIcon.Warning,
@@ -739,13 +739,8 @@ internal sealed partial class MainForm
             ReloadFromDisk(doc);
             return;
         }
-        try
-        {
-            if (FileStamp.Probe(path) is { } now)
-                doc.Saved = new FileStamp(now.Length, now.LastWriteUtcTicks, SourceChange.HashFile(path));
-            _recovery.MarkDocumentChanged(doc);
-        }
-        catch (IOException) { }
+        doc.Saved = current;
+        _recovery.MarkDocumentChanged(doc);
     }
 
     private static string FormatSize(long bytes) => bytes switch

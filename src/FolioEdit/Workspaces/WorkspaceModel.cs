@@ -21,6 +21,8 @@ internal sealed class TabEntry(DocumentBuffer doc, TabMode mode)
     public DocumentBuffer Doc { get; } = doc;
     public TabMode Mode { get; set; } = mode;
     public ViewState View { get; set; } = new();
+    public ViewState? AlternateView { get; set; }
+    public bool CanSave => Mode == TabMode.Edit || (Mode == TabMode.Html && Doc.IsDirty);
 }
 
 internal sealed class Pane : SplitNode

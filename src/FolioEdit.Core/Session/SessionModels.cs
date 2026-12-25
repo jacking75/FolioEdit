@@ -130,6 +130,13 @@ public sealed class DriveLink
     public bool Conflict { get; set; }
 
     public DriveLink Clone() => (DriveLink)MemberwiseClone();
+
+    // A cancelled Save Copy must leave the original version, cache and upload identity intact.
+    public DriveLink NewCopy(string name) => new()
+    {
+        Account = Account, FolderId = FolderId, FolderPath = FolderPath,
+        Name = name, MimeType = MimeType, UploadId = Guid.NewGuid().ToString("N"),
+    };
 }
 
 public sealed class FileStampRecord

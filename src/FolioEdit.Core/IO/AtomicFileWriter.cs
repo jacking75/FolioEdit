@@ -17,6 +17,11 @@ public sealed class SaveException(SaveErrorKind kind, string message, Exception?
     public SaveErrorKind Kind { get; } = kind;
 }
 
+public sealed class SaveConflictException(FileStamp current) : IOException("The destination has changed.")
+{
+    public FileStamp Current { get; } = current;
+}
+
 /// <summary>
 /// Writes a file by creating a temporary file in the same folder, flushing it to disk and then
 /// swapping it into place. If anything fails, the original file is left untouched.
@@ -35,6 +40,13 @@ public static class AtomicFileWriter
     private const int ErrorUserMappedFile = 1224;
 
     public static FileStamp Write(string path, Action<Stream> writeContent)
+        => WriteCore(path, writeContent, checkVersion: false, expected: null);
+
+    /// <summary>For a user document, null means that the destination is expected to be new.</summary>
+    public static FileStamp WriteDocument(string path, FileStamp? expected, Action<Stream> writeContent)
+        => WriteCore(path, writeContent, checkVersion: true, expected);
+
+    private static FileStamp WriteCore(string path, Action<Stream> writeContent, bool checkVersion, FileStamp? expected)
     {
         string full = Path.GetFullPath(path);
         string dir = Path.GetDirectoryName(full) ?? throw new SaveException(SaveErrorKind.NotFound, "Invalid path.", null);
@@ -58,7 +70,13 @@ public static class AtomicFileWriter
                 length = hashing.Length;
             }
 
-            if (File.Exists(full))
+            // Reserve just the check-and-replace interval across FolioEdit processes.
+            // The named object exists until its last handle closes, even on process exit.
+            using var reservation = checkVersion ? ReserveDestination(full) : null;
+            var disk = checkVersion ? SourceChange.ReadStamp(full) : null;
+            if (disk is { } current && (expected is not { } saved || saved.Length != current.Length || saved.Hash != current.Hash))
+                throw new SaveConflictException(current);
+            if (checkVersion ? disk.HasValue : File.Exists(full))
             {
                 try
                 {
@@ -74,11 +92,12 @@ public static class AtomicFileWriter
             {
                 File.Move(temp, full);
             }
+            return new FileStamp(length, File.GetLastWriteTimeUtc(full).Ticks, hash);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             TryDelete(temp);
-            if (ex is SaveException) throw;
+            if (ex is SaveException or SaveConflictException) throw;
             throw Classify(ex);
         }
         catch
@@ -86,7 +105,15 @@ public static class AtomicFileWriter
             TryDelete(temp);
             throw;
         }
-        return new FileStamp(length, File.GetLastWriteTimeUtc(full).Ticks, hash);
+    }
+
+    private static Mutex ReserveDestination(string fullPath)
+    {
+        ulong key = XxHash3.HashToUInt64(System.Text.Encoding.UTF8.GetBytes(fullPath.ToUpperInvariant()));
+        var reservation = new Mutex(false, $"FolioEdit.Save.{key:x16}", out bool created);
+        if (created) return reservation;
+        reservation.Dispose();
+        throw new SaveException(SaveErrorKind.Locked, "다른 FolioEdit 창에서 이 파일을 저장 중입니다.", null);
     }
 
     public static SaveException Classify(Exception ex)

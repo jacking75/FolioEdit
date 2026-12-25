@@ -10,13 +10,15 @@ public enum LinkKind
     Anchor,
     /// <summary>Relative path resolved against the document folder.</summary>
     Relative,
-    /// <summary>http/https URL on another host: opened in the default browser after confirmation.</summary>
+    /// <summary>HTTP(S) URL on another host.</summary>
     External,
     /// <summary>mailto: link (also handed to the system after confirmation).</summary>
     Mail,
     /// <summary>Anything else (javascript:, file:, data: in links, ...): never followed.</summary>
     Blocked,
 }
+
+public enum ExternalLinkAction { Block, Confirm, Open }
 
 public enum NavigationAction
 {
@@ -26,7 +28,7 @@ public enum NavigationAction
     ScrollToAnchor,
     /// <summary>A file in the document folder: open it in FolioEdit instead of navigating.</summary>
     OpenLocal,
-    /// <summary>Ask, then open in the default browser.</summary>
+    /// <summary>A user-initiated link to hand to the system.</summary>
     External,
     Block,
 }
@@ -37,6 +39,54 @@ public static partial class DocumentLinks
     /// <summary>Virtual host mapped to the document's folder (".example" names never resolve on the network).</summary>
     public const string DocumentHost = "doc.folioedit.example";
     public const string DocumentOrigin = "https://" + DocumentHost + "/";
+    private const string PreviewHost = "preview.folioedit.example";
+    public const string PreviewOrigin = "https://" + PreviewHost + "/";
+
+    // Insert the base after the doctype and opening tags so standards mode is preserved.
+    [GeneratedRegex("""\A\s*(?:(?:<!--.*?-->|<!doctype\s[^>]*>|<(?:html|head)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>)\s*)*""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex HtmlStart();
+
+    public static string HtmlWithBase(string html, string name)
+        => html.Insert(HtmlStart().Match(html).Length, $"<base href=\"{DocumentOrigin}{Uri.EscapeDataString(name)}\">");
+
+    [GeneratedRegex("""(?<![\w@/])(?:https?://|www\.)[^\s<>"'«»“”‘’\x60\\]+""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WebLink();
+
+    /// <summary>Scintilla positions are byte offsets, including on lines containing multibyte characters.</summary>
+    public static string? WebLinkAt(ReadOnlySpan<byte> line, int byteOffset, bool clippedLeft = false, bool clippedRight = false)
+    {
+        if ((uint)byteOffset >= (uint)line.Length) return null;
+        int index = Encoding.UTF8.GetCharCount(line[..byteOffset]);
+        string text = Encoding.UTF8.GetString(line);
+        foreach (var match in WebLink().EnumerateMatches(text))
+        {
+            if (match.Index > index) break;
+            int end = match.Index + match.Length;
+            if (end <= index || (clippedLeft && match.Index == 0) || (clippedRight && end == text.Length)) continue;
+            var link = text.AsSpan(match.Index, match.Length);
+            int parens = link.Count(')') - link.Count('(');
+            int brackets = link.Count(']') - link.Count('[');
+            while (!link.IsEmpty && (".,;:!?}。！？、，".Contains(link[^1])
+                || (link[^1] == ')' && parens-- > 0) || (link[^1] == ']' && brackets-- > 0)))
+                link = link[..^1];
+            if (index >= match.Index + link.Length) return null;
+            string url = link.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? string.Concat("https://", link) : link.ToString();
+            return IsWebUrl(url) ? url : null;
+        }
+        return null;
+    }
+
+    private static bool IsWebUrl(string url)
+        => Uri.TryCreate(url, UriKind.Absolute, out var uri)
+           && uri.Scheme is "https" or "http" && uri.Host.Length > 0 && uri.UserInfo.Length == 0
+           && !uri.Host.Equals(DocumentHost, StringComparison.OrdinalIgnoreCase)
+           && !uri.Host.Equals(PreviewHost, StringComparison.OrdinalIgnoreCase);
+
+    public static ExternalLinkAction ExternalAction(string url, bool markdownPreview)
+    {
+        if (IsWebUrl(url)) return markdownPreview ? ExternalLinkAction.Open : ExternalLinkAction.Confirm;
+        return Classify(url) == LinkKind.Mail ? ExternalLinkAction.Confirm : ExternalLinkAction.Block;
+    }
 
     public static LinkKind Classify(string? url)
     {
@@ -95,11 +145,18 @@ public static partial class DocumentLinks
         if (cut >= 0) path = path[..cut];
         if (path.Length == 0) return null;
         path = Uri.UnescapeDataString(path).Replace('/', Path.DirectorySeparatorChar);
-        if (Path.IsPathRooted(path)) return null;
-        string root = Path.GetFullPath(folder);
-        string full = Path.GetFullPath(Path.Combine(root, path));
-        string prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-        return full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? full : null;
+        if (Path.IsPathRooted(path) || path.Contains(':')) return null;
+        try
+        {
+            string root = Path.GetFullPath(folder);
+            string full = Path.GetFullPath(Path.Combine(root, path));
+            string prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+            return full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? full : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -121,6 +178,9 @@ public static partial class DocumentLinks
         int hash = uri.IndexOf('#');
         if (hash >= 0)
         {
+            // Fragment links in HTML resolve against its local asset base.
+            if (pageUrl?.StartsWith(PreviewOrigin, StringComparison.OrdinalIgnoreCase) == true && IsDocumentUrl(uri))
+                pageUrl = DocumentOrigin + pageUrl[PreviewOrigin.Length..];
             string target = uri[..hash];
             if (target.Length == 0 || target.Equals("about:blank", StringComparison.OrdinalIgnoreCase)
                 || target.StartsWith("data:", StringComparison.OrdinalIgnoreCase)

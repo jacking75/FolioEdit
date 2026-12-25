@@ -39,7 +39,7 @@ internal sealed partial class MainForm
     {
         var menu = NewMenu();
         var doc = ActiveTab?.Doc;
-        bool editable = ActiveTab is { Mode: Core.Session.TabMode.Edit } && doc is { IsHtml: false };
+        bool editable = ActiveTab?.CanSave == true;
         menu.Items.Add(Item("Google Drive에서 열기…", () => _ = OpenFromDriveAsync()));
         menu.Items.Add(Item("Drive에 저장", () => { if (doc is not null) _ = SaveDriveAsync(doc, interactive: true); }, doc?.IsDrive == true && editable, "Ctrl+S"));
         menu.Items.Add(Item("폴더를 지정해 사본 저장…", () => { if (doc is not null) _ = SaveCopyToDriveAsync(doc); }, editable));
@@ -128,13 +128,13 @@ internal sealed partial class MainForm
     /// <summary>Ctrl+S for a Drive document: update the same file id, or pick a folder for a new file.</summary>
     private async Task SaveDriveAsync(DocumentBuffer doc, bool interactive, bool targetChosen = false)
     {
-        if (doc.Drive is not { } link || doc.DriveSync is not { } sync) return;
+        if (IsDisposed || doc.IsClosed || doc.Drive is not { } link || doc.DriveSync is not { } sync) return;
+        if (_driveBusy) { _status.ShowNotice("다른 Drive 업로드가 진행 중입니다."); return; }
         if (link.FileId is null && !targetChosen && (interactive || link.FolderId is null))
         {
             if (!interactive) return;
             if (!PickDriveTarget(link, link.Name, out _)) return;
         }
-        if (_driveBusy) { _status.ShowNotice("다른 Drive 업로드가 진행 중입니다."); return; }
         if (EnsureDrive() is not { } drive) return;
         _driveBusy = true;
         try
@@ -147,15 +147,19 @@ internal sealed partial class MainForm
                 _recovery.MarkDocumentChanged(doc);
                 RefreshChrome();
                 var result = await drive.For(link.Account).SaveAsync(link, content, CancellationToken.None);
+                if (IsDisposed || doc.IsClosed || doc.Drive != link) return;
                 switch (result.Outcome)
                 {
                     case DriveSaveOutcome.Saved:
                         link.PendingUpload = false;
-                        if (sync.OnUploadSucceeded()) _docs.MarkDriveSaved(doc);
+                        if (sync.OnUploadSucceeded())
+                        {
+                            _docs.MarkDriveSaved(doc);
+                            _status.ShowNotice($"Google Drive에 저장했습니다: {link.FolderPath}/{link.Name}");
+                        }
                         else _status.ShowNotice("업로드하는 동안 입력한 내용은 아직 저장되지 않았습니다.");
                         RememberDriveFolder(link);
                         if (link.FileId is { } id) _settings.AddDriveRecent(new DriveRecentEntry { Account = link.Account, FileId = id, Name = link.Name, FolderPath = link.FolderPath });
-                        _status.ShowNotice($"Google Drive에 저장했습니다: {link.FolderPath}/{link.Name}");
                         break;
                     case DriveSaveOutcome.Offline:
                     case DriveSaveOutcome.AuthRequired:
@@ -190,8 +194,11 @@ internal sealed partial class MainForm
         finally
         {
             _driveBusy = false;
-            _recovery.MarkDocumentChanged(doc);
-            RefreshAll();
+            if (!IsDisposed && !doc.IsClosed && doc.Drive == link)
+            {
+                _recovery.MarkDocumentChanged(doc);
+                RefreshAll();
+            }
         }
     }
 
@@ -214,32 +221,19 @@ internal sealed partial class MainForm
         var choice = TaskDialog.ShowDialog(this, page);
         if (choice == mine)
         {
-            string remoteId = link.FileId ?? "";
-            // Detach from the remote file and save as a new file (same folder by default).
-            link.FileId = null;
-            link.BaseVersion = 0;
-            link.UploadId = Guid.NewGuid().ToString("N");
-            link.Conflict = false;
-            link.Name = CopyName(link.Name);
-            if (!PickDriveTarget(link, link.Name, out _))
-            {
-                link.Conflict = true;
-                if (remoteId.Length > 0) link.FileId = remoteId;
-                return;
-            }
+            var copy = link.NewCopy(CopyName(link.Name));
+            if (!PickDriveTarget(copy, copy.Name, out _)) return;
+            doc.Drive = copy;
+            doc.Title = copy.Name;
             _driveBusy = false;
             await SaveDriveAsync(doc, interactive: true, targetChosen: true);
         }
         else if (choice == remote && link.FileId is { } id)
         {
             // Keep my text as an unbound draft and open the remote file as its own document.
-            link.FileId = null;
-            link.BaseVersion = 0;
-            link.UploadId = Guid.NewGuid().ToString("N");
-            link.Conflict = false;
-            link.Name = CopyName(link.Name);
-            doc.Title = link.Name;
-            doc.DriveSync!.OnEdited();
+            doc.Drive = link.NewCopy(CopyName(link.Name));
+            doc.Title = doc.Drive.Name;
+            doc.DriveSync = DriveSyncTracker.Restore(doc.Drive, recoveredDraft: true);
             _recovery.MarkDocumentChanged(doc);
             await OpenDriveFileAsync(link.Account, id, link.FolderPath);
         }
@@ -341,7 +335,8 @@ internal sealed partial class MainForm
         if (_drive is null || _driveBusy) return;
         foreach (var doc in _docs.Documents.ToArray())
         {
-            if (doc.Drive is not { PendingUpload: true } link || link.Account.Length == 0) continue;
+            if (IsDisposed) return;
+            if (doc.IsClosed || doc.Drive is not { PendingUpload: true } link || link.Account.Length == 0) continue;
             if (!_drive.Accounts.Contains(link.Account, StringComparer.OrdinalIgnoreCase)) continue;
             await SaveDriveAsync(doc, interactive: false);
         }

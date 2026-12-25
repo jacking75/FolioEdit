@@ -13,6 +13,9 @@ public enum SourceStatus
 /// <summary>Compares a file on disk with the version recorded at the last load or save.</summary>
 public static class SourceChange
 {
+    public static FileStamp? ReadStamp(string path) => FileStamp.Probe(path) is { } info
+        ? new FileStamp(info.Length, info.LastWriteUtcTicks, HashFile(path)) : null;
+
     public static SourceStatus Check(string path, FileStamp saved)
     {
         try

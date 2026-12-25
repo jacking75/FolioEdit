@@ -4,6 +4,60 @@ namespace FolioEdit.Core.Tests;
 
 public class PreviewTests
 {
+    [Theory]
+    [InlineData("한글 😀 [문서](https://example.com/경로?q=1&x=2#끝).", "경로", "https://example.com/경로?q=1&x=2#끝")]
+    [InlineData("첫 http://a.org 다음 WWW.example.com!", "WWW", "https://WWW.example.com")]
+    [InlineData("(HTTP://localhost:5000/foo(bar)).", "bar", "HTTP://localhost:5000/foo(bar)")]
+    [InlineData("<https://[::1]:80/>", "::1", "https://[::1]:80/")]
+    [InlineData("https://example.com.", ".", null)]
+    [InlineData("https://example.com 다음", "다음", null)]
+    [InlineData("file:///tmp/a.html", "tmp", null)]
+    [InlineData("https://", "https", null)]
+    [InlineData("abc@www.example.com", "www", null)]
+    public void Hit_test_uses_utf8_positions(string line, string hit, string? expected)
+    {
+        int index = line.LastIndexOf(hit, StringComparison.Ordinal);
+        var utf8 = System.Text.Encoding.UTF8;
+        Assert.Equal(expected, DocumentLinks.WebLinkAt(utf8.GetBytes(line), utf8.GetByteCount(line[..index])));
+    }
+
+    [Fact]
+    public void Clipped_or_out_of_range_links_are_not_opened()
+    {
+        Assert.Null(DocumentLinks.WebLinkAt("https://example.org"u8, 1, clippedRight: true));
+        Assert.Null(DocumentLinks.WebLinkAt("https://example.org"u8, 0, clippedLeft: true));
+        Assert.Null(DocumentLinks.WebLinkAt("https://example.org"u8, -1));
+        Assert.Null(DocumentLinks.WebLinkAt("https://example.org"u8, 19));
+    }
+
+    [Theory]
+    [InlineData("https://example.org/", true)]
+    [InlineData("http://localhost:5000", true)]
+    [InlineData("mailto:a@example.org", false)]
+    [InlineData("javascript:alert(1)", false)]
+    [InlineData("file:///etc/test", false)]
+    [InlineData("https://doc.folioedit.example/a", false)]
+    [InlineData("https://preview.folioedit.example/a", false)]
+    [InlineData("https://trusted.example@elsewhere.example", false)]
+    public void Only_web_links_in_markdown_preview_skip_confirmation(string url, bool allowed)
+    {
+        var source = allowed || url.StartsWith("mailto:") ? ExternalLinkAction.Confirm : ExternalLinkAction.Block;
+        Assert.Equal(source, DocumentLinks.ExternalAction(url, markdownPreview: false));
+        Assert.Equal(allowed ? ExternalLinkAction.Open : source, DocumentLinks.ExternalAction(url, markdownPreview: true));
+    }
+
+    [Fact]
+    public void Html_preview_preserves_doctype_and_resolves_relative_links_and_anchors()
+    {
+        const string start = "<!-- doc -->\n<!DOCTYPE html>\n<html lang='ko'><head data-title='a > b'>";
+        string result = DocumentLinks.HtmlWithBase(start + "<title>문서</title>", "page #1.html");
+        Assert.Equal(start + "<base href=\"https://doc.folioedit.example/page%20%231.html\"><title>문서</title>", result);
+        string page = DocumentLinks.PreviewOrigin + "a.htm";
+        Assert.Equal(NavigationAction.Allow, DocumentLinks.Navigation(page, page));
+        Assert.Equal(NavigationAction.ScrollToAnchor, DocumentLinks.Navigation(DocumentLinks.DocumentOrigin + "a.htm#top", page));
+        Assert.Equal(NavigationAction.OpenLocal, DocumentLinks.Navigation(DocumentLinks.DocumentOrigin + "b.htm", page));
+    }
+
     [Fact]
     public void Renders_tables_tasks_quotes_code_and_line_attributes()
     {
@@ -66,6 +120,8 @@ public class PreviewTests
         Assert.Equal(Path.Combine(dir.Path, "c.css"), DocumentLinks.ResolveLocal(dir.Path, DocumentLinks.DocumentOrigin + "c.css"));
         Assert.Null(DocumentLinks.ResolveLocal(dir.Path, "../outside.png"));
         Assert.Null(DocumentLinks.ResolveLocal(dir.Path, "sub/../../outside.png"));
+        Assert.Null(DocumentLinks.ResolveLocal(dir.Path, "sub/a%00b.png"));
+        Assert.Null(DocumentLinks.ResolveLocal(dir.Path, "sub/file%3Astream"));
     }
 
     [Theory]
@@ -114,6 +170,18 @@ public class PreviewTests
         string html = PreviewPage.Shell("", 15, dark: false);
         Assert.Contains("default-src 'none'", html);
         Assert.Contains("font:15px", html);
+    }
+
+    [Fact]
+    public void Recreated_page_rejects_the_previous_render_even_without_edits()
+    {
+        var gate = new PreviewRenderGate { Visible = true };
+        Assert.True(gate.TryStart(out long previous));
+        gate.Reset();
+        Assert.True(gate.TryStart(out long current));
+        Assert.False(gate.Complete(previous));
+        Assert.True(gate.NeedsRender);
+        Assert.True(gate.Complete(current));
     }
 
     [Fact]

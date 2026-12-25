@@ -197,6 +197,33 @@ public class RecoveryTests
     }
 
     [Fact]
+    public void Concurrent_windows_reserve_distinct_profiles_and_reopen_their_own_sessions()
+    {
+        using var dir = new TempDir();
+        var home = new DataPaths(dir.Path);
+        using var first = RecoveryStore.OpenAvailable(home, out var primary);
+        Assert.Same(home, primary);
+        first.CommitSession(Session("first"));
+        using var second = RecoveryStore.OpenAvailable(home, out var other);
+        Assert.Equal(2, other.InstanceNumber);
+        Assert.NotEqual(primary.SettingsFile, other.SettingsFile);
+        Assert.NotEqual(primary.Drive, other.Drive);
+        Assert.NotEqual(primary.WebView2, other.WebView2);
+        Assert.Equal(primary.DriveClientFile, other.DriveClientFile);
+        Assert.Null(second.LoadSession().State);
+        second.CommitSession(Session("second"));
+        using var third = RecoveryStore.OpenAvailable(home, out var last);
+        Assert.Equal(3, last.InstanceNumber);
+
+        second.Dispose();
+        using var reopened = RecoveryStore.OpenAvailable(home, out var reused);
+        Assert.Equal(other.Root, reused.Root);
+        Assert.Equal("second", reopened.LoadSession().State!.Workspaces[0].Name);
+        Assert.Equal("first", first.LoadSession().State!.Workspaces[0].Name);
+        Assert.Null(third.LoadSession().State);
+    }
+
+    [Fact]
     public void Session_round_trips_layout_documents_and_views()
     {
         using var dir = new TempDir();

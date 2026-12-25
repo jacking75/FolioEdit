@@ -223,6 +223,7 @@ public sealed class PreviewRenderGate
     /// <summary>The page was recreated (control released): everything must render again.</summary>
     public void Reset()
     {
+        ++_requested;
         _rendered = -1;
         _inFlight = -1;
     }

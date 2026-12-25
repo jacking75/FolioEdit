@@ -34,6 +34,17 @@ public sealed class RecoveryStore : IDisposable
 
     public string Directory { get; }
 
+    /// <summary>The writer lock reserves a whole profile. Reuse the lowest free number, including after a crash.</summary>
+    public static RecoveryStore OpenAvailable(DataPaths primary, out DataPaths active)
+    {
+        for (int number = 1; ; number++)
+        {
+            active = number == 1 ? primary : new DataPaths(primary.Root, number);
+            try { return Open(active.Recovery); }
+            catch (RecoveryLockedException) { }
+        }
+    }
+
     private RecoveryStore(string directory, FileStream lockFile)
     {
         Directory = directory;

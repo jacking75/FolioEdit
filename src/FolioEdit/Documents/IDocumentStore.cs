@@ -12,7 +12,7 @@ internal interface IDocumentStore
     string Kind { get; }
     string DescribeLocation(DocumentBuffer doc);
     TextReadResult Load(DocumentBuffer doc, IUtf8Sink sink, TextEncodingKind? forced);
-    FileStamp Save(DocumentBuffer doc, string target, IUtf8Content content, TextFormat format);
+    FileStamp Save(string target, FileStamp? expected, IUtf8Content content, TextFormat format);
 }
 
 /// <summary>
@@ -31,7 +31,7 @@ internal sealed class DriveCacheStore : IDocumentStore
     public TextReadResult Load(DocumentBuffer doc, IUtf8Sink sink, TextEncodingKind? forced)
         => TextFileReader.Read(doc.SourcePath ?? throw new InvalidOperationException("Drive document has no cached copy."), sink, forced);
 
-    public FileStamp Save(DocumentBuffer doc, string target, IUtf8Content content, TextFormat format)
+    public FileStamp Save(string target, FileStamp? expected, IUtf8Content content, TextFormat format)
         => throw new NotSupportedException("Drive documents are uploaded with the Drive commands.");
 }
 
@@ -47,6 +47,6 @@ internal sealed class LocalDocumentStore : IDocumentStore
     public TextReadResult Load(DocumentBuffer doc, IUtf8Sink sink, TextEncodingKind? forced)
         => TextFileReader.Read(doc.Path ?? throw new InvalidOperationException("Document has no path."), sink, forced);
 
-    public FileStamp Save(DocumentBuffer doc, string target, IUtf8Content content, TextFormat format)
-        => AtomicFileWriter.Write(target, stream => TextEncoder.Write(content, format, stream));
+    public FileStamp Save(string target, FileStamp? expected, IUtf8Content content, TextFormat format)
+        => AtomicFileWriter.WriteDocument(target, expected, stream => TextEncoder.Write(content, format, stream));
 }

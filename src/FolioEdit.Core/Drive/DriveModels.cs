@@ -17,7 +17,7 @@ public static class DriveMime
         string ext = Path.GetExtension(name).ToLowerInvariant();
         return ext switch
         {
-            ".md" or ".markdown" => Markdown,
+            ".md" or ".markdown" or ".mdown" or ".mkd" => Markdown,
             ".html" or ".htm" => Html,
             ".json" => "application/json",
             ".xml" => "text/xml",

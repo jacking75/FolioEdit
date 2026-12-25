@@ -1,0 +1,24 @@
+body {
+  margin: 0;
+  background: #f6f9ff;
+  color: #183254;
+  font: 16px/1.5 "Malgun Gothic", sans-serif;
+}
+header {
+  padding: 44px 8% 68px;
+  color: white;
+  background:
+    radial-gradient(circle at 81% 31%, #ffe9ae 0 33px, transparent 34px),
+    radial-gradient(circle, #fff9 1px, transparent 1.5px) 0 0 / 47px 47px,
+    linear-gradient(155deg, transparent 66%, #315581 66%),
+    linear-gradient(210deg, transparent 63%, #436ba0 63%),
+    linear-gradient(155deg, #102347, #557bb2);
+}
+small { color: #b9e9ff; font-weight: bold; letter-spacing: 3px; }
+h1 { margin: 8px 0; font-size: clamp(26px, 7vw, 40px); }
+header p { margin: 0; }
+main { padding: 24px 8%; }
+h2 { margin: 0; font-size: 22px; }
+main p { margin: 0; padding: 14px 0; border-bottom: 1px solid #d9e2ef; }
+time { margin-right: 24px; color: #315eba; font-weight: bold; }
+a { display: inline-block; margin-top: 20px; color: #2154a0; }

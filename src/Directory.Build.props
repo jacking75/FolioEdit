@@ -12,10 +12,10 @@
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
   </PropertyGroup>
 
-  <!-- Build output goes to <repo>\bin\<Configuration>\ (tests: <repo>\bin\Tests\<Configuration>\). -->
+  <!-- Keep compiler outputs separate from the single executable in bin\<Configuration>. -->
   <PropertyGroup>
     <FolioRepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\'))</FolioRepoRoot>
-    <OutputPath Condition="'$(FolioTestProject)' != 'true'">$(FolioRepoRoot)bin\$(Configuration)\</OutputPath>
+    <OutputPath Condition="'$(FolioTestProject)' != 'true'">$(MSBuildProjectDirectory)\obj\$(Configuration)\build\</OutputPath>
     <OutputPath Condition="'$(FolioTestProject)' == 'true'">$(FolioRepoRoot)bin\Tests\$(Configuration)\</OutputPath>
   </PropertyGroup>
 </Project>

@@ -35,6 +35,7 @@ internal static class Sci
     public const int SCI_SETSEL = 2160;
     public const int SCI_POINTXFROMPOSITION = 2164;
     public const int SCI_POINTYFROMPOSITION = 2165;
+    public const int SCI_CHARPOSITIONFROMPOINTCLOSE = 2562;
     public const int SCI_LINEFROMPOSITION = 2166;
     public const int SCI_SETREADONLY = 2171;
     public const int SCI_CANPASTE = 2173;

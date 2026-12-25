@@ -214,6 +214,33 @@ internal sealed class MemoryTokenStore : ITokenStore
 
 public class DriveTests : IDisposable
 {
+    [Fact]
+    public void Conflict_copy_has_its_own_identity_and_preserves_original_on_cancel()
+    {
+        var original = new DriveLink
+        {
+            Account = "test", FolderId = "folder", FolderPath = "notes", Name = "a.md",
+            MimeType = DriveMime.Markdown, FileId = "remote", BaseVersion = 12,
+            CachePath = "cached.md", UploadId = "previous", Conflict = true,
+        };
+        var copy = original.NewCopy("copy.md");
+        Assert.Equal(original.Account, copy.Account);
+        Assert.Equal(original.FolderId, copy.FolderId);
+        Assert.Equal(DriveMime.Markdown, copy.MimeType);
+        Assert.Null(copy.FileId);
+        Assert.Null(copy.CachePath);
+        Assert.False(copy.Conflict);
+        Assert.Equal(0, copy.BaseVersion);
+        Assert.NotEqual(original.UploadId, copy.UploadId);
+        copy.FolderId = "other";
+        Assert.Equal("folder", original.FolderId);
+        Assert.Equal("a.md", original.Name);
+        Assert.Equal("remote", original.FileId);
+        Assert.Equal(12, original.BaseVersion);
+        Assert.Equal("previous", original.UploadId);
+        Assert.True(original.Conflict);
+    }
+
     private const string Account = "user@example.com";
     private readonly TempDir _dir = new();
     private readonly FakeDrive _fake = new();

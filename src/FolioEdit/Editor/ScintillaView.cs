@@ -1,5 +1,6 @@
 ﻿using System.Runtime.InteropServices;
 using System.Text;
+using FolioEdit.Core.Preview;
 using FolioEdit.Documents;
 using FolioEdit.Native;
 using static FolioEdit.Editor.Sci;
@@ -30,6 +31,8 @@ internal sealed unsafe class ScintillaView : Control
     public DocumentBuffer? AttachedDocument { get; set; }
 
     public event Action<ScintillaView, Point>? ContextMenuRequested;
+    public event Action<string>? WebLinkClicked;
+    private long _pressedPosition = -1;
 
     public bool UseDirectWrite { get; init; } = true;
 
@@ -40,7 +43,7 @@ internal sealed unsafe class ScintillaView : Control
     public static void EnsureLoaded()
     {
         if (s_module != 0) return;
-        s_module = NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, "Scintilla.dll"));
+        s_module = NativeLibrary.Load("Scintilla.dll", typeof(ScintillaView).Assembly, DllImportSearchPath.AssemblyDirectory);
     }
 
     public ScintillaView()
@@ -148,6 +151,31 @@ internal sealed unsafe class ScintillaView : Control
     }
 
     protected override bool IsInputChar(char charCode) => true;
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        _pressedPosition = e.Button == MouseButtons.Left && e.Clicks == 1 && ModifierKeys == Keys.None
+            ? Call(SCI_CHARPOSITIONFROMPOINTCLOSE, e.X, e.Y) : -1;
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        long pos = _pressedPosition;
+        _pressedPosition = -1;
+        if (pos < 0 || e.Button != MouseButtons.Left || ModifierKeys != Keys.None || Composing ||
+            AttachedDocument is null || Call(SCI_GETSELECTIONEMPTY) == 0 ||
+            pos != Call(SCI_CHARPOSITIONFROMPOINTCLOSE, e.X, e.Y)) return;
+
+        // Bound the work even on single-line logs. Never launch a truncated URL.
+        const int radius = 8192;
+        nint line = Call(SCI_LINEFROMPOSITION, (nint)pos);
+        long first = Call(SCI_POSITIONFROMLINE, line), last = Call(SCI_GETLINEENDPOSITION, line);
+        long start = Math.Max(first, pos - radius), end = Math.Min(last, pos + radius);
+        if (DocumentLinks.WebLinkAt(RangePointer(start, end - start), (int)(pos - start), start > first, end < last) is { } url)
+            WebLinkClicked?.Invoke(url);
+    }
 
     /// <summary>An IME composition is in progress (previews wait for it to finish).</summary>
     public bool Composing { get; private set; }

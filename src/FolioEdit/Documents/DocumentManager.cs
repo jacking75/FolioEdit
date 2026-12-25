@@ -512,13 +512,13 @@ internal sealed class DocumentManager
 
     /// <summary>Writes the document atomically. On success the save point moves; on failure nothing changes.</summary>
     /// <exception cref="SaveException"/>
-    public void Save(DocumentBuffer doc, string path, TextFormat format)
+    public void Save(DocumentBuffer doc, string path, TextFormat format, FileStamp? expected)
     {
         FileStamp stamp;
         using (var lease = Read(doc))
         {
             // Saving to a path always writes a local file (a Drive document saved locally becomes a local document).
-            stamp = LocalDocumentStore.Instance.Save(doc, path, lease.Content, format);
+            stamp = LocalDocumentStore.Instance.Save(path, expected, lease.Content, format);
             _util.Call(SCI_SETSAVEPOINT);
         }
         string full = Path.GetFullPath(path);

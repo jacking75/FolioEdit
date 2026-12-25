@@ -9,8 +9,7 @@ using static FolioEdit.Editor.Sci;
 namespace FolioEdit.Views;
 
 /// <summary>
-/// Content of a pane for one tab mode. Edit uses the Scintilla view; Markdown preview and the
-/// HTML viewer will implement this later (today a placeholder stands in).
+/// A pane shows either the Scintilla editor or a rendered document.
 /// </summary>
 internal interface IDocumentView
 {
@@ -29,6 +28,7 @@ internal interface ITextViewHost
     void OnEditorFocused(TextDocumentView view);
     void OnEditorUpdateUI(TextDocumentView view, int updated);
     void OnEditorContextMenu(TextDocumentView view, Point screen);
+    void OpenExternalLink(string uri, bool markdownPreview);
 }
 
 /// <summary>One Scintilla window per pane, reused for every edit tab by swapping document pointers.</summary>
@@ -49,6 +49,7 @@ internal sealed class TextDocumentView : IDocumentView, IScintillaListener
         Editor = new ScintillaView { Listener = this, UseDirectWrite = host.Settings.Rendering == EditorRendering.DirectWrite };
         Editor.GotFocus += (_, _) => _host.OnEditorFocused(this);
         Editor.ContextMenuRequested += (_, pt) => _host.OnEditorContextMenu(this, pt);
+        Editor.WebLinkClicked += uri => _host.OpenExternalLink(uri, markdownPreview: false);
         Editor.HandleCreated += (_, _) => ApplySettings();
         Editor.CompositionEnded += v => { if (v.AttachedDocument is { } d) _host.Documents.NotifyContentChanged(d); };
         Editor.DpiChangedAfterParent += (_, _) => ApplySettings();

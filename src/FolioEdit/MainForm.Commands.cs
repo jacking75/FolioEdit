@@ -13,7 +13,7 @@ namespace FolioEdit;
 
 internal sealed partial class MainForm
 {
-    private const string FileFilter = "모든 파일 (*.*)|*.*|텍스트 (*.txt;*.log;*.csv;*.ini)|*.txt;*.log;*.csv;*.ini|Markdown (*.md;*.markdown)|*.md;*.markdown|HTML (*.html;*.htm)|*.html;*.htm";
+    private const string FileFilter = "모든 파일 (*.*)|*.*|텍스트 (*.txt;*.log;*.csv;*.ini)|*.txt;*.log;*.csv;*.ini|Markdown (*.md;*.markdown;*.mdown;*.mkd)|*.md;*.markdown;*.mdown;*.mkd|HTML (*.html;*.htm)|*.html;*.htm";
 
     private AppToolBar BuildToolbar()
     {
@@ -27,7 +27,7 @@ internal sealed partial class MainForm
         tb.Add("Google Drive", Glyphs.Cloud, it => ShowDriveMenu(tb.MenuPoint(it)), tip: "Google Drive에서 열기 · 저장 · 사본 저장");
         tb.AddSeparator();
         tb.Add("분할", Glyphs.Split, it => ShowSplitMenu(tb.MenuPoint(it)), tip: "활성 분할 나누기");
-        var preview = tb.Add("미리보기", Glyphs.Preview, _ => OpenPreview(), tip: "Markdown 미리보기 / HTML 보기 (▾: 보기 방식)");
+        var preview = tb.Add("미리보기", Glyphs.Preview, _ => OpenPreview(), tip: "Markdown·HTML 원문과 미리보기 나란히 (▾ 보기 방식)");
         preview.DropDown = it => ShowPreviewMenu(tb.MenuPoint(it));
         tb.AddSpring();
         tb.Add("찾기", Glyphs.Search, _ => ShowFind(FindBarMode.Find), showText: false, tip: "찾기 (Ctrl+F) · 바꾸기 (Ctrl+H) · 줄 이동 (Ctrl+G)");
@@ -78,8 +78,7 @@ internal sealed partial class MainForm
             MessageBox.Show(this, $"파일을 찾을 수 없습니다.\n{full}", "FolioEdit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        bool html = full.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || full.EndsWith(".htm", StringComparison.OrdinalIgnoreCase);
-        if (!html && LargeFilePolicy.BeforeLoad(new FileInfo(full).Length) == LoadProfile.Large)
+        if (LargeFilePolicy.BeforeLoad(new FileInfo(full).Length) == LoadProfile.Large)
         {
             OpenLarge(full);
             return;
@@ -88,16 +87,7 @@ internal sealed partial class MainForm
         DocumentBuffer doc;
         try
         {
-            if (html)
-            {
-                // The HTML viewer needs no editor buffer: nothing is loaded until a later stage renders it.
-                doc = new DocumentBuffer { Id = DocumentManager.NewId(), Path = full };
-                _docs.Add(doc);
-            }
-            else
-            {
-                doc = _docs.OpenFile(full);
-            }
+            doc = _docs.OpenFile(full);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OutOfMemoryException)
         {
@@ -169,39 +159,28 @@ internal sealed partial class MainForm
 
     private void SaveActive()
     {
-        if (ActiveTab is { Mode: TabMode.Edit } t) Save(t.Doc);
-        else if (ActiveTab is not null) _status.ShowNotice("읽기 전용 보기입니다. 원문 탭에서 저장하세요.");
+        if (ActiveTab is not { } t) return;
+        if (!t.CanSave) _status.ShowNotice("읽기 전용 보기입니다. 원문 탭에서 저장하세요.");
+        else if (t.Doc.IsDrive) _ = SaveDriveAsync(t.Doc, interactive: true);
+        else SaveLocal(t.Doc);
     }
 
     private void SaveActiveAs()
     {
-        if (ActiveTab is { Mode: TabMode.Edit } t) SaveAs(t.Doc);
+        if (ActiveTab is { CanSave: true } t) SaveAs(t.Doc);
     }
 
-    private bool Save(DocumentBuffer doc)
-    {
-        if (doc.IsDrive)
-        {
-            // Uploads are asynchronous: report "not saved yet" to callers that wait for a result (close/exit).
-            _ = SaveDriveAsync(doc, interactive: true);
-            return false;
-        }
-        return doc.Path is null ? SaveAs(doc) : SaveTo(doc, doc.Path, doc.Format);
-    }
+    private bool SaveLocal(DocumentBuffer doc)
+        => doc.Path is null ? SaveAs(doc) : SaveTo(doc, doc.Path, doc.Format);
 
     private bool SaveAs(DocumentBuffer doc)
     {
-        if (doc.IsHtml)
-        {
-            _status.ShowNotice("HTML은 읽기 전용입니다.");
-            return false;
-        }
         using var dlg = new SaveFileDialog
         {
             Title = "다른 이름으로 저장",
             Filter = FileFilter,
             FileName = doc.Path is null ? (doc.IsDrive ? doc.DisplayName : doc.DisplayName + ".txt") : Path.GetFileName(doc.Path),
-            OverwritePrompt = true,
+            OverwritePrompt = false, // SaveTo confirms the exact version being replaced.
             AddExtension = false,
         };
         if (doc.Path is not null) dlg.InitialDirectory = Path.GetDirectoryName(doc.Path);
@@ -217,7 +196,8 @@ internal sealed partial class MainForm
 
     private bool SaveTo(DocumentBuffer doc, string path, TextFormat format)
     {
-        if (doc.IsHtml) return false;
+        bool sameFile = string.Equals(doc.Path, path, StringComparison.OrdinalIgnoreCase);
+        FileStamp? expected = sameFile ? doc.Saved : null;
         if (format.Encoding != TextEncodingKind.Utf8)
         {
             var report = _docs.CheckEncodable(doc, format.Encoding);
@@ -244,13 +224,34 @@ internal sealed partial class MainForm
         {
             try
             {
-                _docs.Save(doc, path, format);
+                string? oldPath = doc.Path;
+                _docs.Save(doc, path, format, expected);
+                if (oldPath != doc.Path) RefreshPreviewPaths(doc);
                 RefreshLanguageViews(doc);
                 _settings.AddRecent(doc.Path!);
                 _recovery.MarkDocumentChanged(doc);
                 RefreshAll();
                 _status.ShowNotice("저장했습니다: " + doc.DisplayName);
                 return true;
+            }
+            catch (SaveConflictException conflict)
+            {
+                var saveAs = new TaskDialogButton("다른 이름으로 저장");
+                var overwrite = new TaskDialogButton("덮어쓰기");
+                var cancel = TaskDialogButton.Cancel;
+                var page = new TaskDialogPage
+                {
+                    Caption = "FolioEdit",
+                    Heading = expected is null ? "같은 이름의 파일이 있습니다." : "다른 창이나 프로그램에서 파일을 변경했습니다.",
+                    Text = $"{path}\n\n덮어쓰면 디스크에 있는 내용이 현재 편집 내용으로 바뀝니다.",
+                    Icon = TaskDialogIcon.Warning,
+                    Buttons = { saveAs, overwrite, cancel },
+                    DefaultButton = cancel,
+                };
+                var result = TaskDialog.ShowDialog(this, page);
+                if (result == saveAs) return SaveAs(doc);
+                if (result != overwrite) return false;
+                expected = conflict.Current; // Prompt again if another save happened during the dialog.
             }
             catch (SaveException ex)
             {
@@ -281,15 +282,45 @@ internal sealed partial class MainForm
         }
     }
 
-    private bool SaveAllDirty(bool forceSaveAs)
+    private bool _savingAll;
+
+    private async Task<bool> SaveAllDirtyAsync(bool forceSaveAs = false)
     {
-        foreach (var d in _docs.Documents.ToArray())
+        if (_savingAll) return false;
+        _savingAll = true;
+        try
         {
-            if (!d.IsDirty || d.IsHtml) continue;
-            bool ok = forceSaveAs ? SaveAs(d) : Save(d);
-            if (!ok) return false;
+            // Archived drafts stay private unless emergency recovery explicitly asks for a copy.
+            bool NeedsSave(DocumentBuffer d) => d.IsDirty && (forceSaveAs || !d.Archived);
+            var dirty = _docs.Documents.Where(NeedsSave).OrderBy(d => d.IsDrive).ToArray();
+            foreach (var d in dirty)
+            {
+                if (IsDisposed) return false;
+                if (d.IsClosed || !NeedsSave(d)) continue;
+                if (forceSaveAs)
+                {
+                    if (!SaveAs(d)) return false;
+                }
+                else if (d.IsDrive) await SaveDriveAsync(d, interactive: true);
+                else if (!SaveLocal(d)) return false;
+            }
+            return !IsDisposed && !_docs.Documents.Any(NeedsSave);
         }
-        return true;
+        finally { _savingAll = false; }
+    }
+
+    // FormClosing is synchronous. Cancel this attempt while uploads run and recheck on close.
+    private bool SaveBeforeExit(bool forceSaveAs)
+    {
+        var pending = SaveAllDirtyAsync(forceSaveAs);
+        if (pending.IsCompletedSuccessfully) return pending.Result;
+        _ = CloseAfterSaveAsync(pending);
+        return false;
+    }
+
+    private async Task CloseAfterSaveAsync(Task<bool> pending)
+    {
+        if (await pending && !IsDisposed) Close();
     }
 
     // ------------------------------------------------------------------ close
@@ -318,7 +349,14 @@ internal sealed partial class MainForm
         return CloseChoice.Cancel;
     }
 
-    /// <summary>Closes one tab. The last view of a modified document asks first. Returns false when cancelled.</summary>
+    private async Task SaveAndCloseDriveTabAsync(Pane pane, TabEntry tab)
+    {
+        await SaveDriveAsync(tab.Doc, interactive: true);
+        if (!IsDisposed && !tab.Doc.IsClosed && !tab.Doc.IsDirty && pane.Tabs.Contains(tab))
+            CloseTab(pane, tab);
+    }
+
+    /// <summary>Returns false when cancelled or waiting on an asynchronous save.</summary>
     private bool CloseTab(Pane pane, TabEntry tab)
     {
         var doc = tab.Doc;
@@ -328,7 +366,12 @@ internal sealed partial class MainForm
             switch (AskCloseDirty(doc))
             {
                 case CloseChoice.Save:
-                    if (!Save(doc)) return false;
+                    if (doc.IsDrive)
+                    {
+                        _ = SaveAndCloseDriveTabAsync(pane, tab);
+                        return false;
+                    }
+                    if (!SaveLocal(doc)) return false;
                     break;
                 case CloseChoice.Archive:
                     doc.Archived = true;
@@ -476,16 +519,15 @@ internal sealed partial class MainForm
     {
         if (ActiveTab is not { } tab) return;
         var doc = tab.Doc;
-        TabMode mode;
-        if (doc.IsMarkdown) mode = TabMode.Preview;
-        else if (doc.IsHtml) mode = TabMode.Html;
-        else
+        if (doc.PreviewMode is not { } preview)
         {
             _status.ShowNotice("Markdown 또는 HTML 문서를 선택하세요.");
             return;
         }
+        var mode = tab.Mode == TabMode.Edit ? preview : TabMode.Edit;
         foreach (var p in Ws.Panes())
         {
+            if (p == FocusedPane) continue;
             int i = p.Tabs.FindIndex(t => t.Doc == doc && t.Mode == mode);
             if (i < 0) continue;
             p.ActiveIndex = i;
@@ -496,12 +538,12 @@ internal sealed partial class MainForm
         }
         var pane = FocusedPane;
         var added = new Pane();
-        added.Tabs.Add(new TabEntry(doc, mode));
+        added.Tabs.Add(new TabEntry(doc, mode) { View = tab.AlternateView?.Clone() ?? new() });
         added.ActiveIndex = 0;
         Ws.Split(pane, SplitOrientation.Horizontal, added);
         _area.Bind(Ws);
         _recovery.MarkSessionChanged();
-        SetFocusedPane(added, focusContent: false);
+        SetFocusedPane(mode == TabMode.Edit ? added : pane, focusContent: true);
         RefreshAll();
     }
 
@@ -609,6 +651,7 @@ internal sealed partial class MainForm
     {
         var menu = NewMenu();
         menu.Items.Add(Item("로컬 파일 열기…", ShowOpenDialog, shortcut: "Ctrl+O"));
+        menu.Items.Add(Item("새 창", NewWindow, shortcut: "Ctrl+Shift+N"));
         var recent = new ToolStripMenuItem("최근 파일");
         foreach (string path in _settings.RecentFiles)
         {
@@ -630,10 +673,10 @@ internal sealed partial class MainForm
     private void ShowSaveMenu(Point screen)
     {
         var menu = NewMenu();
-        bool edit = ActiveTab is { Mode: TabMode.Edit };
-        menu.Items.Add(Item("저장", SaveActive, edit, "Ctrl+S"));
-        menu.Items.Add(Item("다른 이름으로 저장…", SaveActiveAs, edit, "Ctrl+Shift+S"));
-        menu.Items.Add(Item("모두 저장", () => SaveAllDirty(false), true, "Ctrl+Alt+S"));
+        bool canSave = ActiveTab?.CanSave == true;
+        menu.Items.Add(Item("저장", SaveActive, canSave, "Ctrl+S"));
+        menu.Items.Add(Item("다른 이름으로 저장…", SaveActiveAs, canSave, "Ctrl+Shift+S"));
+        menu.Items.Add(Item("모두 저장", () => _ = SaveAllDirtyAsync(), !_savingAll, "Ctrl+Alt+S"));
         menu.Show(screen);
     }
 
@@ -759,7 +802,7 @@ internal sealed partial class MainForm
         lines.DropDownItems.Add(Item("아래로 이동", () => ed.Call(SCI_MOVESELECTEDLINESDOWN), true, "Alt+↓"));
         menu.Items.Add(lines);
 
-        if (doc is not null && IsMarkdown(doc))
+        if (doc?.IsMarkdown == true)
         {
             var md = new ToolStripMenuItem("Markdown") { Enabled = writable };
             md.DropDownItems.Add(Item("굵게", () => MarkdownFormat(s => MarkdownEdits.ToggleWrap(s, "**")), true, "Ctrl+B"));

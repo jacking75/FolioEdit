@@ -32,10 +32,13 @@ internal sealed class WebSurface : IDisposable
     private CoreWebView2Environment? _env;
     private string? _mappedFolder;
     private TaskCompletionSource<bool>? _navigation;
+    private ulong? _navigationId;
+    private byte[]? _html;
+    private Task? _initialization;
 
     public Control Control => _web;
     public bool Ready => _web.CoreWebView2 is not null;
-    /// <summary>URL of the page navigated with <see cref="NavigateAsync"/> (null for string pages).</summary>
+    /// <summary>URL of the in-memory HTML document (null for Markdown).</summary>
     public string? PageUrl { get; private set; }
 
     /// <summary>A navigation the policy turned away from the page: (action, uri).</summary>
@@ -48,7 +51,9 @@ internal sealed class WebSurface : IDisposable
         set => _web.ZoomFactor = Math.Clamp(value, 0.25, 5);
     }
 
-    public async Task InitAsync()
+    public Task InitAsync() => _initialization ??= InitializeAsync();
+
+    private async Task InitializeAsync()
     {
         if (Ready) return;
         _env = await WebViewEnvironment.GetAsync();
@@ -73,7 +78,10 @@ internal sealed class WebSurface : IDisposable
         core.NewWindowRequested += OnNewWindow;
         core.DownloadStarting += (_, e) => { e.Cancel = true; e.Handled = true; };
         core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.Handled = true; };
-        core.NavigationCompleted += (_, e) => _navigation?.TrySetResult(e.IsSuccess);
+        core.NavigationCompleted += (_, e) =>
+        {
+            if (e.NavigationId == _navigationId) _navigation?.TrySetResult(e.IsSuccess);
+        };
         _web.ZoomFactorChanged += (_, _) => ZoomChanged?.Invoke();
     }
 
@@ -91,22 +99,27 @@ internal sealed class WebSurface : IDisposable
     public Task<bool> LoadStringAsync(string html)
     {
         PageUrl = null;
+        _html = null;
         var tcs = BeginNavigation();
         _web.CoreWebView2!.NavigateToString(html);
         return tcs.Task;
     }
 
-    public Task<bool> NavigateAsync(string url)
+    // Serve the current UTF-8 buffer as the main document. Relative resources still use
+    // the folder mapping, and large pages do not go through NavigateToString.
+    public Task<bool> LoadHtmlAsync(string name, string html)
     {
-        PageUrl = url;
+        PageUrl = DocumentLinks.PreviewOrigin + Uri.EscapeDataString(name);
+        _html = System.Text.Encoding.UTF8.GetBytes(DocumentLinks.HtmlWithBase(html, name));
         var tcs = BeginNavigation();
-        _web.CoreWebView2!.Navigate(url);
+        _web.CoreWebView2!.Navigate(PageUrl);
         return tcs.Task;
     }
 
     private TaskCompletionSource<bool> BeginNavigation()
     {
         _navigation?.TrySetResult(false);
+        _navigationId = null;
         return _navigation = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -165,6 +178,13 @@ internal sealed class WebSurface : IDisposable
 
     private void OnResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
+        if (_html is not null && e.ResourceContext == CoreWebView2WebResourceContext.Document
+            && string.Equals(e.Request.Uri, PageUrl, StringComparison.OrdinalIgnoreCase))
+        {
+            e.Response = _env!.CreateWebResourceResponse(new MemoryStream(_html, writable: false), 200, "OK",
+                "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
+            return;
+        }
         if (DocumentLinks.IsAllowedRequest(e.Request.Uri)) return;
         e.Response = _env!.CreateWebResourceResponse(null, 403, "Blocked", "");
     }
@@ -173,8 +193,14 @@ internal sealed class WebSurface : IDisposable
     {
         var action = DocumentLinks.Navigation(e.Uri, PageUrl);
         // The host's own load (string pages report data:/about: URIs) is the only navigation allowed through.
-        if (action == NavigationAction.Allow) return;
+        if (action == NavigationAction.Allow && _navigation is { Task.IsCompleted: false }
+            && (PageUrl is null || string.Equals(e.Uri, PageUrl, StringComparison.OrdinalIgnoreCase)))
+        {
+            _navigationId = e.NavigationId;
+            return;
+        }
         e.Cancel = true;
+        if (!e.IsUserInitiated) return;
         NavigationRedirected?.Invoke(action, e.Uri);
     }
 
@@ -186,6 +212,7 @@ internal sealed class WebSurface : IDisposable
     private void OnNewWindow(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
     {
         e.Handled = true;
+        if (!e.IsUserInitiated) return;
         var action = DocumentLinks.Navigation(e.Uri, PageUrl);
         if (action != NavigationAction.Allow) NavigationRedirected?.Invoke(action, e.Uri);
     }

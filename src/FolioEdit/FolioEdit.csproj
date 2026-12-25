@@ -9,6 +9,12 @@
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <PublishReferencesSymbols>false</PublishReferencesSymbols>
+    <PublishDocumentationFiles>false</PublishDocumentationFiles>
+    <PublishDir>$(FolioRepoRoot)bin\$(Configuration)\</PublishDir>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
@@ -29,6 +35,17 @@
   <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
     <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
+
+  <!-- Reuse the SDK publish pipeline after a normal build, without a second build or restore. -->
+  <Target Name="FolioBundleAfterBuild" AfterTargets="Build"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(_IsPublishing)' != 'true' and '$(PublishSingleFile)' == 'true'"
+          DependsOnTargets="PrepareForPublish;ComputeAndCopyFilesToPublishDirectory">
+    <Message Importance="high" Text="$(AssemblyName) -> $(PublishedSingleFilePath)" />
+  </Target>
+
+  <Target Name="FolioCleanBundle" AfterTargets="Clean">
+    <Delete Files="$(FolioRepoRoot)bin\$(Configuration)\FolioEdit.exe" />
+  </Target>
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\FolioEdit.ico" LogicalName="FolioEdit.app.ico" />

@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using FolioEdit.Core.Preview;
 using FolioEdit.Core.Session;
 using FolioEdit.Documents;
 using FolioEdit.UI;
@@ -7,13 +8,6 @@ using FolioEdit.Workspaces;
 using static FolioEdit.Editor.Sci;
 
 namespace FolioEdit;
-
-internal enum MarkdownViewMode
-{
-    SourceOnly,
-    PreviewOnly,
-    SideBySide,
-}
 
 /// <summary>Markdown preview / HTML viewer wiring (WebView2 itself is touched only inside <see cref="WebDocumentView"/>).</summary>
 internal sealed partial class MainForm
@@ -32,13 +26,19 @@ internal sealed partial class MainForm
 
     public void OpenLinkedFile(string path) => BeginInvoke(() => OpenPath(path));
 
-    public void OpenExternalLink(string uri)
+    public void OpenExternalLink(string uri, bool markdownPreview)
     {
+        var action = DocumentLinks.ExternalAction(uri, markdownPreview);
+        if (action == ExternalLinkAction.Block) return;
         BeginInvoke(() =>
         {
-            string shown = uri.Length > 300 ? uri[..300] + "…" : uri;
-            if (MessageBox.Show(this, $"기본 브라우저에서 다음 링크를 열까요?\n\n{shown}", "FolioEdit", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-                return;
+            if (action == ExternalLinkAction.Confirm)
+            {
+                string shown = uri.Length > 300 ? uri[..300] + "…" : uri;
+                string app = DocumentLinks.Classify(uri) == LinkKind.Mail ? "메일 앱" : "기본 웹 브라우저";
+                if (MessageBox.Show(this, $"{app}에서 다음 링크를 열까요?\n\n{shown}", "FolioEdit", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            }
             try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true })?.Dispose(); }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
             {
@@ -55,12 +55,22 @@ internal sealed partial class MainForm
     {
         doc.DriveSync?.OnEdited();
         foreach (var h in _area.Hosts)
-            if (h.WebViewAny is { } w && w.Current?.Doc == doc) w.OnContentChanged();
+            h.WebViewAny?.OnContentChanged(doc);
     }
 
-    /// <summary>HTML file changed on disk: reload visible viewers (hidden ones reload when shown).</summary>
-    private void RefreshHtmlViews(DocumentBuffer doc)
+    private void RefreshPreviewPaths(DocumentBuffer doc)
     {
+        foreach (var ws in _workspaces)
+        foreach (var pane in ws.Panes())
+        {
+            foreach (var t in pane.Tabs.Where(t => t.Doc == doc && t.Mode != TabMode.Edit).ToArray())
+            {
+                if (doc.PreviewMode is { } mode) t.Mode = mode;
+                else if (pane.Tabs.Any(other => other.Doc == doc && other.Mode == TabMode.Edit)) RemoveTab(pane, t);
+                else { t.Mode = TabMode.Edit; t.View = t.AlternateView ?? new(); }
+            }
+            if (pane.Active?.Doc == doc) _area.HostFor(pane)?.ShowActive();
+        }
         foreach (var h in _area.Hosts)
             if (h.WebViewAny is { } w && (w.Current is null || w.Current.Doc == doc)) w.Refresh();
     }
@@ -74,83 +84,68 @@ internal sealed partial class MainForm
             if (h.WebView is { Current: { Mode: TabMode.Preview } t } w && t.Doc == doc) w.ScrollToSourceLine(line);
     }
 
-    // ------------------------------------------------------------------ markdown modes
+    // ------------------------------------------------------------------ preview modes
 
-    private void SetMarkdownMode(MarkdownViewMode mode)
+    public void TogglePreview()
     {
         if (ActiveTab is not { } tab) return;
-        var doc = tab.Doc;
-        if (!doc.IsMarkdown)
-        {
-            if (doc.IsHtml && mode != MarkdownViewMode.SourceOnly) OpenPreview();
-            else if (doc.IsHtml) SetTabMode(FocusedPane, tab, TabMode.Edit);
-            else _status.ShowNotice("Markdown 문서에서 사용할 수 있습니다.");
-            return;
-        }
-        switch (mode)
-        {
-            case MarkdownViewMode.SourceOnly:
-                ClosePreviewTabs(doc, except: null);
-                if (tab.Mode != TabMode.Edit) SetTabMode(FocusedPane, tab, TabMode.Edit);
-                break;
-            case MarkdownViewMode.PreviewOnly:
-                ClosePreviewTabs(doc, except: tab);
-                if (tab.Mode != TabMode.Preview) SetTabMode(FocusedPane, tab, TabMode.Preview);
-                break;
-            case MarkdownViewMode.SideBySide:
-                if (tab.Mode != TabMode.Edit) SetTabMode(FocusedPane, tab, TabMode.Edit);
-                OpenPreview();
-                break;
-        }
+        if (tab.Mode != TabMode.Edit) SetTabMode(FocusedPane, tab, TabMode.Edit);
+        else if (tab.Doc.PreviewMode is { } mode) SetTabMode(FocusedPane, tab, mode);
     }
 
     private void SetTabMode(Pane pane, TabEntry tab, TabMode mode)
     {
-        _area.HostFor(pane)?.SaveState();
-        int dup = pane.Tabs.FindIndex(t => t != tab && t.Doc == tab.Doc && t.Mode == mode);
-        if (dup >= 0)
-        {
-            pane.ActiveIndex = dup;
-        }
+        if (tab.Mode == mode) return;
+        var host = _area.HostFor(pane);
+        host?.SaveState();
+        int dup = pane.Tabs.FindIndex(t => t.Doc == tab.Doc && t.Mode == mode);
+        if (dup >= 0) pane.ActiveIndex = dup;
         else
         {
-            int i = pane.Tabs.IndexOf(tab);
-            pane.Tabs[i] = new TabEntry(tab.Doc, mode);
-            pane.ActiveIndex = i;
+            pane.Tabs[pane.ActiveIndex] = new TabEntry(tab.Doc, mode)
+            {
+                View = tab.AlternateView ?? new(),
+                AlternateView = tab.View,
+            };
         }
-        _area.HostFor(pane)?.ShowActive();
+        host?.ShowActive();
+        host?.FocusContent();
         _recovery.MarkSessionChanged();
         RefreshAll();
     }
 
-    private void ClosePreviewTabs(DocumentBuffer doc, TabEntry? except)
+    private void ShowOnly(TabMode mode)
     {
-        foreach (var p in Ws.Panes().ToArray())
+        if (ActiveTab is not { } tab) return;
+        // Reuse the requested side of a split so it keeps its caret or scroll position.
+        var pane = Ws.Panes().FirstOrDefault(p => p.Active?.Doc == tab.Doc && p.Active.Mode == mode);
+        if (pane is null)
         {
-            for (int i = p.Tabs.Count - 1; i >= 0; i--)
-            {
-                var t = p.Tabs[i];
-                if (t == except || t.Doc != doc || t.Mode != TabMode.Preview) continue;
-                var host = _area.HostFor(p);
-                if (host is not null) OnTabCloseRequested(host, i);
-            }
+            pane = FocusedPane;
+            SetTabMode(pane, tab, mode);
         }
+        foreach (var p in Ws.Panes().ToArray())
+            foreach (var other in p.Tabs.Where(t => t.Doc == tab.Doc && t != pane.Active).ToArray())
+                RemoveTab(p, other);
+        SetFocusedPane(pane, focusContent: true);
+        _recovery.MarkSessionChanged();
+        RefreshAll();
     }
 
     private void ShowPreviewMenu(Point screen)
     {
         var menu = new ContextMenuStrip();
         var doc = ActiveTab?.Doc;
-        bool md = doc?.IsMarkdown == true;
-        menu.Items.Add(new ToolStripMenuItem("원문만", null, (_, _) => SetMarkdownMode(MarkdownViewMode.SourceOnly)) { Enabled = md });
-        menu.Items.Add(new ToolStripMenuItem("미리보기만", null, (_, _) => SetMarkdownMode(MarkdownViewMode.PreviewOnly)) { Enabled = md });
-        menu.Items.Add(new ToolStripMenuItem("원문과 미리보기 나란히", null, (_, _) => SetMarkdownMode(MarkdownViewMode.SideBySide)) { Enabled = md || doc?.IsHtml == true });
+        var preview = doc?.PreviewMode;
+        menu.Items.Add(Item("원문만", () => ShowOnly(TabMode.Edit), preview.HasValue));
+        menu.Items.Add(Item("미리보기만", () => { if (preview is { } mode) ShowOnly(mode); }, preview.HasValue));
+        menu.Items.Add(Item("원문과 미리보기 나란히", OpenPreview, preview.HasValue));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("원문과 미리보기 스크롤 맞춤", null, (_, _) =>
         {
             _settings.PreviewScrollSync = !_settings.PreviewScrollSync;
-        }) { Checked = _settings.PreviewScrollSync });
-        var size = new ToolStripMenuItem("미리보기 글자 크기");
+        }) { Checked = _settings.PreviewScrollSync, Enabled = doc?.IsMarkdown == true });
+        var size = new ToolStripMenuItem("미리보기 글자 크기") { Enabled = doc?.IsMarkdown == true };
         foreach (int px in new[] { 13, 14, 15, 16, 18, 20, 24 })
         {
             int v = px;

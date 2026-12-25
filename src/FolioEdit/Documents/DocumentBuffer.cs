@@ -1,5 +1,6 @@
 ﻿using FolioEdit.Core.Drive;
 using FolioEdit.Core.IO;
+using FolioEdit.Core.Languages;
 using FolioEdit.Core.Recovery;
 using FolioEdit.Core.Session;
 using FolioEdit.Core.Text;
@@ -92,10 +93,11 @@ internal sealed class DocumentBuffer
     /// <summary>File the text is read from: the local path, or the Drive document's cached copy.</summary>
     public string? SourcePath => Path ?? Drive?.CachePath;
 
-    public bool IsHtml => TypeName is { } n && (n.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || n.EndsWith(".htm", StringComparison.OrdinalIgnoreCase));
-    public bool IsMarkdown => TypeName is { } n && (n.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || n.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase));
+    public bool IsHtml => PreviewMode == TabMode.Html;
+    public bool IsMarkdown => PreviewMode == TabMode.Preview;
 
-    public TabMode DefaultMode => IsHtml ? TabMode.Html : TabMode.Edit;
+    public TabMode DefaultMode => IsHtml && Profile != LoadProfile.Large ? TabMode.Html : TabMode.Edit;
+    public TabMode? PreviewMode => LanguageCatalog.PreviewMode(LanguageOverride, TypeName);
 
     public DocumentRecord ToRecord() => new()
     {

@@ -7,6 +7,7 @@ namespace FolioEdit.UI;
 internal interface IPaneOwner : ITextViewHost, IWebViewHost
 {
     void OnPaneActivated(PaneHost host);
+    void TogglePreview();
     void OnTabClicked(PaneHost host, int index);
     void OnTabCloseRequested(PaneHost host, int index);
     void OnTabContext(PaneHost host, int index, Point screen);
@@ -46,6 +47,7 @@ internal sealed class PaneHost : Control
             if (Pane?.Active is not null) _owner.OnTabCloseRequested(this, Pane.ActiveIndex);
         };
         Strip.Activated += () => _owner.OnPaneActivated(this);
+        Strip.TogglePreview += _owner.TogglePreview;
         Controls.Add(Strip);
     }
 

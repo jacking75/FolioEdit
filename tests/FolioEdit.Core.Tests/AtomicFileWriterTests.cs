@@ -21,6 +21,58 @@ public class AtomicFileWriterTests
     }
 
     [Fact]
+    public void A_stale_window_cannot_silently_replace_another_windows_save()
+    {
+        using var dir = new TempDir();
+        string path = dir.File("shared.txt");
+        var initial = AtomicFileWriter.WriteDocument(path, null, s => s.Write("aaa"u8));
+        var next = AtomicFileWriter.WriteDocument(path, initial, s => s.Write("bbb"u8));
+        File.SetLastWriteTimeUtc(path, new DateTime(initial.LastWriteUtcTicks, DateTimeKind.Utc));
+        var conflict = Assert.Throws<SaveConflictException>(() =>
+            AtomicFileWriter.WriteDocument(path, initial, s => s.Write("ccc"u8)));
+        Assert.Equal(next.Hash, conflict.Current.Hash);
+        Assert.Equal("bbb", File.ReadAllText(path));
+        Assert.Throws<SaveConflictException>(() =>
+            AtomicFileWriter.WriteDocument(path, null, s => s.Write("new"u8)));
+
+        // Another window saved again while the overwrite prompt was open.
+        AtomicFileWriter.WriteDocument(path, next, s => s.Write("ddd"u8));
+        var latest = Assert.Throws<SaveConflictException>(() =>
+            AtomicFileWriter.WriteDocument(path, conflict.Current, s => s.Write("ccc"u8)));
+        Assert.Equal("ddd", File.ReadAllText(path));
+        AtomicFileWriter.WriteDocument(path, latest.Current, s => s.Write("ccc"u8));
+        Assert.Equal("ccc", File.ReadAllText(path));
+        Assert.Single(Directory.GetFiles(dir.Path));
+    }
+
+    [Fact]
+    public async Task Simultaneous_saves_from_the_same_version_have_only_one_winner()
+    {
+        using var dir = new TempDir();
+        string path = dir.File("shared.txt");
+        var initial = AtomicFileWriter.WriteDocument(path, null, s => s.Write("old"u8));
+        using var barrier = new Barrier(2);
+        Task<bool> Save(byte value) => Task.Run(() =>
+        {
+            try
+            {
+                AtomicFileWriter.WriteDocument(path, initial, s =>
+                {
+                    s.WriteByte(value);
+                    Assert.True(barrier.SignalAndWait(TimeSpan.FromSeconds(5)));
+                });
+                return true;
+            }
+            catch (SaveConflictException) { return false; }
+            catch (SaveException e) when (e.Kind == SaveErrorKind.Locked) { return false; }
+        });
+        var results = await Task.WhenAll(Save(1), Save(2));
+        Assert.NotEqual(results[0], results[1]);
+        Assert.Equal(results[0] ? 1 : 2, (int)Assert.Single(File.ReadAllBytes(path)));
+        Assert.Single(Directory.GetFiles(dir.Path));
+    }
+
+    [Fact]
     public void Failure_while_writing_keeps_original_and_removes_temp()
     {
         using var dir = new TempDir();
