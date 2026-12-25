@@ -18,4 +18,11 @@ public class DataPathsTests
             Environment.SetEnvironmentVariable(DataPaths.OverrideVariable, previous);
         }
     }
+
+    [Fact]
+    public void Store_install_keeps_data_in_the_package_folder()
+    {
+        Assert.Equal(@"C:\L\FolioEdit", DataPaths.DefaultRoot(@"C:\L", null));
+        Assert.Equal(@"C:\L\Packages\pub.FolioEdit_abc\LocalState", DataPaths.DefaultRoot(@"C:\L", "pub.FolioEdit_abc"));
+    }
 }

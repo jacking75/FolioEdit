@@ -1,10 +1,12 @@
-﻿namespace FolioEdit.Core;
+﻿using System.Runtime.InteropServices;
+
+namespace FolioEdit.Core;
 
 /// <summary>
 /// Locations of per-user data. <c>FOLIOEDIT_DATA</c> overrides the root so tests and measurements
 /// never touch the real profile.
 /// </summary>
-public sealed class DataPaths(string root, int instanceNumber = 1)
+public sealed partial class DataPaths(string root, int instanceNumber = 1)
 {
     public const string OverrideVariable = "FOLIOEDIT_DATA";
 
@@ -25,6 +27,26 @@ public sealed class DataPaths(string root, int instanceNumber = 1)
         string? overrideRoot = Environment.GetEnvironmentVariable(OverrideVariable);
         if (!string.IsNullOrWhiteSpace(overrideRoot)) return new DataPaths(overrideRoot);
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        return new DataPaths(Path.Combine(local, "FolioEdit"));
+        return new DataPaths(DefaultRoot(local, PackageFamilyName()));
     }
+
+    /// <summary>
+    /// A Store (MSIX) install uses the package's LocalState folder, which Windows removes with the app.
+    /// Its writes to <c>%LOCALAPPDATA%\FolioEdit</c> would be redirected into the package and then
+    /// mixed with the data of a standalone copy on the same PC.
+    /// </summary>
+    internal static string DefaultRoot(string localAppData, string? packageFamilyName) => packageFamilyName is null
+        ? Path.Combine(localAppData, "FolioEdit")
+        : Path.Combine(localAppData, "Packages", packageFamilyName, "LocalState");
+
+    private static string? PackageFamilyName()
+    {
+        // An unpackaged process gets APPMODEL_ERROR_NO_PACKAGE. The returned length includes the terminator.
+        Span<char> name = stackalloc char[256];
+        uint length = (uint)name.Length;
+        return GetCurrentPackageFamilyName(ref length, ref name[0]) == 0 ? new string(name[..(int)(length - 1)]) : null;
+    }
+
+    [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int GetCurrentPackageFamilyName(ref uint length, ref char name);
 }
