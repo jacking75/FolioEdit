@@ -1,3 +1,5 @@
+**한국어** · [English](README_eng.md)
+
 <p align="center">
   <img src="docs/icon.png" width="88" height="88" alt="FolioEdit 아이콘">
 </p>
@@ -60,6 +62,6 @@ dotnet test tests/FolioEdit.Core.Tests -c Release --no-build
 
 설정과 초안은 `%LOCALAPPDATA%\FolioEdit`에 저장한다. 추가 창은 하위 폴더 `Instances\2`, `Instances\3` 등을 사용한다. 환경 변수 `FOLIOEDIT_DATA`로 기본 폴더를 바꿀 수 있다.
 
-Google Drive 연동에는 Google OAuth 클라이언트 설정이 필요하다. 기본 데이터 폴더에 `drive-client.json`을 두거나 빌드 전에 `src/FolioEdit/drive-client.json`을 추가한다. 이 파일은 저장소에 포함되지 않는다.
+Google Drive 연동에는 Google OAuth 데스크톱 앱 설정이 필요하다. 개인용 설정은 기본 데이터 폴더에 `drive-client.json`으로 둔다. `src/FolioEdit/drive-client.json`은 Git에서 제외되지만, 빌드할 때 이 파일이 있으면 앱에 포함되어 배포본을 받은 사람도 설정을 읽을 수 있다.
 
 [MIT 라이선스](LICENSE) · [개인정보처리방침](PRIVACY.md)
